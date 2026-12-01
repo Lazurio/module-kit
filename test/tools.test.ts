@@ -983,7 +983,9 @@ describe("dataWriter in a runtime that states production (#9)", () => {
         [true, true, false, false, false],
       );
   });
-  test("a registry in such a runtime offers no write tool to a local entry", async () => {
+  // Since 0.9.0 a production runtime has no Admin from inside the server: a
+  // request without the gateway's statement is unknown and gets no tool.
+  test("a registry in such a runtime offers no tool to a request from inside the server", async () => {
     const env = {
       ...localEnvironment(),
       LAZURIO_RUNTIME_DEPLOYMENT: "production",
@@ -999,11 +1001,10 @@ describe("dataWriter in a runtime that states production (#9)", () => {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       }),
     );
-    const names = (
-      (await response.json()) as { result: { tools: Array<{ name: string }> } }
-    ).result.tools.map((tool) => tool.name);
-    expect(names).not.toContain("save_record_draft");
-    expect(names).toContain("find_records");
+    // Refused before any tool is listed: nobody was stated.
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as { result?: unknown };
+    expect(body.result).toBeUndefined();
   });
 });
 

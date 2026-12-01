@@ -7,8 +7,6 @@
  * `LAZURIO_RUNTIME_HOST/PORT`, no lease files, no defaults.
  */
 
-import { lstatSync, unlinkSync } from "node:fs";
-
 type Environment = Readonly<Record<string, string | undefined>>;
 
 export type ModuleKitErrorCode =
@@ -172,33 +170,19 @@ export function endpoint(id: string, env: Environment = process.env): Endpoint {
 }
 
 /** What `Bun.serve` needs to listen where Lazurio says: `{ unix }` for a
- * socket, else `{ hostname, port }`. Before a socket it removes a socket
- * left at that path by a crash; any other file there is an error. Who may
- * connect is the Application host's to decide; module-kit sets no
- * permission. */
+ * socket, else `{ hostname, port }`. module-kit never removes a file at that
+ * path: the Application host removes a socket left by a crash before it
+ * starts the App, and a live socket of a running instance stays untouched
+ * (listening then fails with a clear error). Who may connect is the
+ * Application host's to decide; module-kit sets no permission. */
 export function serveOptions(
   id: string,
   env: Environment = process.env,
 ): { unix: string } | { hostname: string; port: number } {
   const where = endpoint(id, env);
-  if (where.socket === null) return { hostname: where.host, port: where.port };
-  // A socket left behind by a crash would make listening fail; remove only a
-  // socket, never another file at that path.
-  let stale: ReturnType<typeof lstatSync> | undefined;
-  try {
-    stale = lstatSync(where.socket);
-  } catch {
-    stale = undefined;
-  }
-  if (stale !== undefined) {
-    if (!stale.isSocket())
-      throw new ModuleKitError(
-        "listener-socket",
-        `${where.socket} exists and is not a socket; Lazurio removes nothing else there`,
-      );
-    unlinkSync(where.socket);
-  }
-  return { unix: where.socket };
+  return where.socket === null
+    ? { hostname: where.host, port: where.port }
+    : { unix: where.socket };
 }
 
 function invalidListeners(detail: string): ModuleKitError {
@@ -932,7 +916,10 @@ export function appAccess(
     source: null,
     reason: "no-identity",
   };
-  if (externalOrigin === null) return local("not-hosted");
+  // In production there is always a gateway in front of the App; without its
+  // external origin nobody is stated, so fail closed.
+  if (externalOrigin === null)
+    return production ? unknown : local("not-hosted");
   const headers: RequestHeaders =
     "headers" in request ? request.headers : request;
   const host = hostnameOf(headers.get("host"));

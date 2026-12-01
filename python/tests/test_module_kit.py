@@ -283,6 +283,18 @@ def test_in_production_nothing_inside_the_server_is_the_apps_admin() -> None:
     assert app_access({"host": "127.0.0.1:43100"}, "app", environment).entry == "local"
 
 
+def test_in_production_without_the_external_origin_nobody_is_stated() -> None:
+    no_origin = {**APP, "LAZURIO_RUNTIME_DEPLOYMENT": "production"}
+    assert app_access({"host": HOST}, "app", no_origin) == UNKNOWN
+    socket_no_origin = {
+        "LAZURIO_RUNTIME_LISTENER_APP_SOCKET": "/run/lazurio-apps/deals/app.sock",
+        "LAZURIO_RUNTIME_DEPLOYMENT": "production",
+    }
+    assert app_access({"host": "127.0.0.1"}, "app", socket_no_origin) == UNKNOWN
+    env_no_origin = {**APP, "LAZURIO_RUNTIME_DEPLOYMENT": "environment"}
+    assert app_access({"host": HOST}, "app", env_no_origin).reason == "not-hosted"
+
+
 def test_a_sibling_through_the_gateway_is_a_service_and_a_forged_one_unknown() -> None:
     def service(**extra: str) -> AppAccess:
         headers = {

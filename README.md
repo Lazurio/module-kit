@@ -52,7 +52,7 @@ try {
 | --- | --- |
 | `listener(id, env = process.env)` | `{ host, port, externalOrigin }` (`externalOrigin` is `null` unless hosted); throws `listener-missing`; `listener-socket` when the runtime names only a socket |
 | `endpoint(id, env = process.env)` | where the App listens: `{ socket, host: null, port: null, externalOrigin }` when `LAZURIO_RUNTIME_LISTENER_<ID>_SOCKET` names a unix socket (an Application host), else `{ socket: null, host, port, externalOrigin }` |
-| `serveOptions(id, env = process.env)` | `{ unix }` or `{ hostname, port }` for `Bun.serve`; before a socket it removes one left by a crash, and refuses any other file at that path |
+| `serveOptions(id, env = process.env)` | `{ unix }` or `{ hostname, port }` for `Bun.serve`; it never removes a file at the socket path (the Application host removes a socket left by a crash before the start) |
 | `deployment(env = process.env)` | `production` on an Application host, else `environment` (also exported from `/tools`) |
 | `listeners(env)` | every listener as `{ id, host, port, externalOrigin }`, from `LAZURIO_RUNTIME_LISTENERS_JSON` when present, else derived from `LAZURIO_RUNTIME_LISTENER_*`; a malformed JSON value throws `listeners-invalid` |
 | `runtimeIdentity(env)` | `{ schemaVersion, appId, entrypointId }` from `LAZURIO_RUNTIME_SCHEMA_VERSION`, `_APP_ID` and `_ENTRYPOINT_ID`, or `null` |
@@ -104,7 +104,7 @@ Every answer has the same five fields (a `service` also names the calling Module
 | `app` | `admin` or `user` | subject and username | `gateway` | `null` | the person has this App only, with the application role the Organization gave them |
 | `service` | `null` | `null` | `gateway` | `null` | another Module's App calling this App's API through the gateway's own socket for that pair (`X-Lazurio-Entry: service`, `X-Lazurio-Service: <slug>`): a service, never a person, and no tool for agents is offered to it. What it may do through the API is this App's to decide |
 | `local` | `admin` | `null` | `null` | `not-hosted`, `not-through-gateway`, `local-entry` | from inside the Environment: no gateway in front of the App (a person's own computer), a request to a loopback address (a sibling, a script, an agent), or the Environment browser's local entry. **Never in production** (`deployment()`): on an Application host both are `unknown` |
-| `unknown` | `null` | `null` | `null` | `no-identity` | through the gateway without a valid statement, a `Host` that is neither the App's hostname nor loopback, or in production anything from inside the server: no role, show "unavailable" |
+| `unknown` | `null` | `null` | `null` | `no-identity` | through the gateway without a valid statement, a `Host` that is neither the App's hostname nor loopback, or in production anything from inside the server or without the App's external origin: no role, show "unavailable" |
 
 `source` says who stated the person: `gateway` today, from its own admission
 answer after removing every copy a client sent; an identity signed by Lazurio

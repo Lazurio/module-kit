@@ -982,45 +982,43 @@ describe("the separation of Apps on an Application host", () => {
     });
   });
 
-  test("Bun.serve listens on the socket; a stale socket is replaced, any other file refused", async () => {
+  test("Bun.serve listens on the socket, and a running listener's socket is never removed", async () => {
     const dir = await mkdtemp(join(tmpdir(), "mk-socket-"));
     const path = join(dir, "app.sock");
     const env = socketEnv(path);
+    const ask = () =>
+      // Caddy speaks plain HTTP to the App over the socket.
+      fetch(`http://${HOST}/api/x`, {
+        unix: path,
+        headers: {
+          host: HOST,
+          [GATEWAY_HEADERS.subject]: ALENA,
+          [GATEWAY_HEADERS.username]: "alena",
+          [GATEWAY_HEADERS.entry]: "app",
+          [GATEWAY_HEADERS.appRole]: "user",
+        },
+      } as RequestInit);
     try {
-      const first = Bun.serve({
-        ...serveOptions("app", env),
-        fetch: (r) => Response.json(appAccess(r, "app", env)),
-      });
-      first.stop(true);
-      // A crash leaves the socket file behind; the next start replaces it.
       const server = Bun.serve({
         ...serveOptions("app", env),
         fetch: (r) => Response.json(appAccess(r, "app", env)),
       });
       try {
-        // Caddy speaks plain HTTP to the App over the socket.
-        const answer = await fetch(`http://${HOST}/api/x`, {
-          unix: path,
-          headers: {
-            host: HOST,
-            [GATEWAY_HEADERS.subject]: ALENA,
-            [GATEWAY_HEADERS.username]: "alena",
-            [GATEWAY_HEADERS.entry]: "app",
-            [GATEWAY_HEADERS.appRole]: "user",
-          },
-        } as RequestInit);
-        expect(await answer.json()).toMatchObject({
+        expect(await (await ask()).json()).toMatchObject({
           entry: "app",
           appRole: "user",
         });
+        // A second start computes its options and tries to listen: the live
+        // socket stays, the second listener fails, the first still answers.
+        const again = serveOptions("app", env);
+        expect(again).toEqual({ unix: path });
+        expect(() =>
+          Bun.serve({ ...again, fetch: () => new Response("second") }),
+        ).toThrow();
+        expect(await (await ask()).json()).toMatchObject({ entry: "app" });
       } finally {
         server.stop(true);
       }
-      const other = join(dir, "not-a-socket");
-      await writeFile(other, "data");
-      expect(() => serveOptions("app", socketEnv(other))).toThrow(
-        /is not a socket/,
-      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -1052,6 +1050,26 @@ describe("the separation of Apps on an Application host", () => {
     };
     expect(appAccess(request({ host: "localhost" }), "app", inferred)).toEqual(
       unknown,
+    );
+    // Without an external origin in production nobody is stated, socket or port.
+    const { LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: _o, ...noOrigin } =
+      socketEnv("/run/lazurio-apps/deals/app.sock", {
+        LAZURIO_RUNTIME_DEPLOYMENT: "production",
+      });
+    expect(appAccess(request({ host: "127.0.0.1" }), "app", noOrigin)).toEqual(
+      unknown,
+    );
+    const {
+      LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: _p,
+      ...portNoOrigin
+    } = PRODUCTION;
+    expect(appAccess(request({ host: HOST }), "app", portNoOrigin)).toEqual(
+      unknown,
+    );
+    const { LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: _e, ...envNoOrigin } =
+      ENVIRONMENT;
+    expect(appAccess(request({ host: HOST }), "app", envNoOrigin).reason).toBe(
+      "not-hosted",
     );
     // In an Environment both stay local, as before.
     expect(

@@ -315,7 +315,9 @@ def app_access(
     production = deployment(env) == "production"
     unknown = AppAccess("unknown", None, None, None, "no-identity")
     if origin is None:
-        return AppAccess("local", "admin", None, None, "not-hosted")
+        # In production a gateway always stands in front of the App; without
+        # its external origin nobody is stated, so fail closed.
+        return unknown if production else AppAccess("local", "admin", None, None, "not-hosted")
     host = _hostname(_header(headers, "host"))
     if host != _hostname(urlsplit(origin).netloc):
         if host is not None and _LOOPBACK_HOST.fullmatch(host) and not production:
