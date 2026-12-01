@@ -11,6 +11,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 export type ModuleKitErrorCode =
   | "listener-missing"
+  | "listener-socket"
   | "listeners-invalid"
   | "environment-missing"
   | "dev-frame-invalid";
@@ -34,6 +35,39 @@ export interface Listener {
 
 export interface NamedListener extends Listener {
   id: string;
+}
+
+/** Where the App listens: a unix socket, when the runtime names one
+ * (`LAZURIO_RUNTIME_LISTENER_<ID>_SOCKET`), else host and port as before.
+ * On an Application host its file permissions, which the host sets, let only
+ * the gateway reach it, never another account on the server. */
+export type Endpoint =
+  | Readonly<{
+      socket: string;
+      host: null;
+      port: null;
+      externalOrigin: string | null;
+    }>
+  | Readonly<{
+      socket: null;
+      host: string;
+      port: number;
+      externalOrigin: string | null;
+    }>;
+
+/** Where this App runs: an Application on an Application host
+ * (`production`) or a Module version in an Environment. Until the runtime
+ * states it explicitly (Lazurio/LazurioPlatform#1041), an App on an
+ * Application host is the one whose runtime sets
+ * `LAZURIO_RUNTIME_DATA_WRITER`. */
+export type Deployment = "production" | "environment";
+
+export function deployment(env: Environment = process.env): Deployment {
+  const stated = env.LAZURIO_RUNTIME_DEPLOYMENT;
+  if (stated === "production" || stated === "environment") return stated;
+  return env.LAZURIO_RUNTIME_DATA_WRITER === undefined
+    ? "environment"
+    : "production";
 }
 
 export interface RuntimeIdentity {
@@ -75,11 +109,17 @@ export function listener(id: string, env: Environment = process.env): Listener {
   const portName = `${prefix}_PORT`;
   const originName = `${prefix}_EXTERNAL_ORIGIN`;
   const host = env[hostName];
-  if (host === undefined || host.trim() === "")
+  if (host === undefined || host.trim() === "") {
+    if ((env[`${prefix}_SOCKET`] ?? "") !== "")
+      throw new ModuleKitError(
+        "listener-socket",
+        `${prefix}_SOCKET names a unix socket and there is no host and port; listen with serveOptions(${JSON.stringify(id)})`,
+      );
     throw new ModuleKitError(
       "listener-missing",
       `${hostName} is not set; start the App through Lazurio (lazurio module start)`,
     );
+  }
   const port = parsePort(env[portName]);
   if (port === null)
     throw new ModuleKitError(
@@ -98,6 +138,51 @@ export function listener(id: string, env: Environment = process.env): Listener {
       `${originName} is not an origin (https://<host>, no path): ${JSON.stringify(rawOrigin)}`,
     );
   return { host, port, externalOrigin };
+}
+
+/** Where one declared listener listens: its unix socket when
+ * `LAZURIO_RUNTIME_LISTENER_<ID>_SOCKET` names an absolute path, else its
+ * host and port (`listener(id)`). */
+export function endpoint(id: string, env: Environment = process.env): Endpoint {
+  const prefix = `${PREFIX}${listenerVariableKey(id)}`;
+  const socketName = `${prefix}_SOCKET`;
+  const socket = env[socketName];
+  if (socket === undefined || socket === "") {
+    const { host, port, externalOrigin } = listener(id, env);
+    return { socket: null, host, port, externalOrigin };
+  }
+  if (!socket.startsWith("/") || /[\0\n]/.test(socket))
+    throw new ModuleKitError(
+      "listener-missing",
+      `${socketName} is not an absolute path: ${JSON.stringify(socket)}`,
+    );
+  const originName = `${prefix}_EXTERNAL_ORIGIN`;
+  const rawOrigin = env[originName];
+  if (rawOrigin === undefined || rawOrigin === "")
+    return { socket, host: null, port: null, externalOrigin: null };
+  const externalOrigin = parseOrigin(rawOrigin);
+  if (externalOrigin === null)
+    throw new ModuleKitError(
+      "listener-missing",
+      `${originName} is not an origin (https://<host>, no path): ${JSON.stringify(rawOrigin)}`,
+    );
+  return { socket, host: null, port: null, externalOrigin };
+}
+
+/** What `Bun.serve` needs to listen where Lazurio says: `{ unix }` for a
+ * socket, else `{ hostname, port }`. module-kit never removes a file at that
+ * path: the Application host removes a socket left by a crash before it
+ * starts the App, and a live socket of a running instance stays untouched
+ * (listening then fails with a clear error). Who may connect is the
+ * Application host's to decide; module-kit sets no permission. */
+export function serveOptions(
+  id: string,
+  env: Environment = process.env,
+): { unix: string } | { hostname: string; port: number } {
+  const where = endpoint(id, env);
+  return where.socket === null
+    ? { hostname: where.host, port: where.port }
+    : { unix: where.socket };
 }
 
 function invalidListeners(detail: string): ModuleKitError {
@@ -169,7 +254,7 @@ export function allowedHosts(
   id: string,
   env: Environment = process.env,
 ): string[] {
-  const { externalOrigin } = listener(id, env);
+  const { externalOrigin } = endpoint(id, env);
   const hosts: string[] =
     externalOrigin === null ? [] : [new URL(externalOrigin).hostname];
   for (const host of LOOPBACK_HOSTS)
@@ -711,6 +796,18 @@ export type AppAccess =
       reason: null;
     }>
   | Readonly<{
+      /** Another Module's App calling this App's API through the gateway's
+       * own socket for that pair: a service, never a person. What it may do
+       * is this App's to decide. */
+      entry: "service";
+      appRole: null;
+      person: null;
+      /** The calling Module's slug, as the gateway states it. */
+      service: string;
+      source: "gateway";
+      reason: null;
+    }>
+  | Readonly<{
       entry: "local";
       appRole: "admin";
       person: null;
@@ -737,7 +834,11 @@ export const GATEWAY_HEADERS = Object.freeze({
   username: "x-auth-request-preferred-username",
   entry: "x-lazurio-entry",
   appRole: "x-lazurio-app-role",
+  service: "x-lazurio-service",
 });
+
+/** A Module's slug, as a service names its caller. */
+const SERVICE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const SUBJECT =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -778,7 +879,10 @@ const LOOPBACK_HOST = /^(?:127(?:\.[0-9]{1,3}){3}|localhost|\[::1\])$/;
  * any port, as the gateway matches it, counts only by the gateway's statement:
  * a missing, repeated or malformed statement is `unknown`, never a role. A
  * request to a loopback address (a sibling, a script, an agent) is `local`;
- * any other `Host` is `unknown`. The gateway removes every client copy and
+ * any other `Host` is `unknown`. In production (`deployment()`), on an
+ * Application host, neither a loopback request nor the gateway's local entry
+ * is `local`: both are `unknown`, so nothing on the server is the App's Admin
+ * without the gateway's statement of a person. The gateway removes every client copy and
  * admits every request again, so read it per request and never cache it.
  * Inside the Environment the answer holds as far as the Environment does: a
  * process on it that reaches the App's loopback port could send anything, as
@@ -790,7 +894,12 @@ export function appAccess(
   id = "app",
   env: Environment = process.env,
 ): AppAccess {
-  const { externalOrigin } = listener(id, env);
+  const { externalOrigin } = endpoint(id, env);
+  // In production nobody inside the server is the App's Admin: a request to
+  // a loopback address, or one that claims the Environment's local entry, is
+  // `unknown` there (the App contract; review of the Application host's
+  // separation of Apps, 2026-12-01). In an Environment both stay `local`.
+  const production = deployment(env) === "production";
   const local = (
     reason: "not-hosted" | "not-through-gateway" | "local-entry",
   ): AppAccess => ({
@@ -807,12 +916,15 @@ export function appAccess(
     source: null,
     reason: "no-identity",
   };
-  if (externalOrigin === null) return local("not-hosted");
+  // In production there is always a gateway in front of the App; without its
+  // external origin nobody is stated, so fail closed.
+  if (externalOrigin === null)
+    return production ? unknown : local("not-hosted");
   const headers: RequestHeaders =
     "headers" in request ? request.headers : request;
   const host = hostnameOf(headers.get("host"));
   if (host !== hostnameOf(new URL(externalOrigin).host))
-    return host !== null && LOOPBACK_HOST.test(host)
+    return host !== null && LOOPBACK_HOST.test(host) && !production
       ? local("not-through-gateway")
       : unknown;
   // Through the gateway: only its statement counts. A repeated header reads
@@ -821,11 +933,32 @@ export function appAccess(
   const subject = headers.get(GATEWAY_HEADERS.subject);
   if (
     entry === "local" &&
+    !production &&
     subject === null &&
     headers.get(GATEWAY_HEADERS.username) === null &&
     headers.get(GATEWAY_HEADERS.appRole) === null
   )
     return local("local-entry");
+  if (entry === "service") {
+    // The gateway's per-pair socket states only the calling Module; a person
+    // stated beside it is a forgery, never both.
+    const service = headers.get(GATEWAY_HEADERS.service);
+    return subject === null &&
+      headers.get(GATEWAY_HEADERS.username) === null &&
+      headers.get(GATEWAY_HEADERS.appRole) === null &&
+      service !== null &&
+      service.length <= 63 &&
+      SERVICE.test(service)
+      ? {
+          entry: "service",
+          appRole: null,
+          person: null,
+          service,
+          source: "gateway",
+          reason: null,
+        }
+      : unknown;
+  }
   if (subject === null || !SUBJECT.test(subject)) return unknown;
   const username = headers.get(GATEWAY_HEADERS.username);
   const person: AppPerson = {

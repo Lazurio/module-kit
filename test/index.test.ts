@@ -7,6 +7,8 @@ import {
   allowedHosts,
   appAccess,
   astroServerOptions,
+  deployment,
+  endpoint,
   GATEWAY_HEADERS,
   health,
   isLazurioUsername,
@@ -18,6 +20,7 @@ import {
   requireEnvironment,
   runtimeIdentity,
   type ShutdownProcess,
+  serveOptions,
   viteServerOptions,
   withHealth,
 } from "../src/index.ts";
@@ -922,4 +925,203 @@ test("bunDevFramePlugin hands the framed page to Bun's HTML loader", async () =>
   expect(loaded?.loader).toBe("html");
   expect(loaded?.contents).toContain(`${INSERTED}</body>`);
   await rm(dir, { recursive: true, force: true });
+});
+
+describe("the separation of Apps on an Application host", () => {
+  const HOST = "deals.vm-01.example.lazurio.io";
+  const ORIGIN = `https://${HOST}`;
+  const ALENA = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const socketEnv = (path: string, extra: Record<string, string> = {}) => ({
+    LAZURIO_RUNTIME_LISTENER_APP_SOCKET: path,
+    LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: ORIGIN,
+    ...extra,
+  });
+  const PRODUCTION = {
+    LAZURIO_RUNTIME_LISTENER_APP_HOST: "127.0.0.1",
+    LAZURIO_RUNTIME_LISTENER_APP_PORT: "43100",
+    LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: ORIGIN,
+    LAZURIO_RUNTIME_DEPLOYMENT: "production",
+  };
+  const ENVIRONMENT = {
+    ...PRODUCTION,
+    LAZURIO_RUNTIME_DEPLOYMENT: "environment",
+  };
+  const request = (headers: Record<string, string>) =>
+    new Request(`${ORIGIN}/api/x`, { headers });
+
+  test("endpoint: a named socket, else host and port; listener() says to use serveOptions", () => {
+    expect(
+      endpoint("app", socketEnv("/run/lazurio-apps/deals/app.sock")),
+    ).toEqual({
+      socket: "/run/lazurio-apps/deals/app.sock",
+      host: null,
+      port: null,
+      externalOrigin: ORIGIN,
+    });
+    expect(endpoint("app", PRODUCTION)).toEqual({
+      socket: null,
+      host: "127.0.0.1",
+      port: 43100,
+      externalOrigin: ORIGIN,
+    });
+    expect(() => listener("app", socketEnv("/run/x.sock"))).toThrow(
+      /serveOptions/,
+    );
+    try {
+      listener("app", socketEnv("/run/x.sock"));
+    } catch (error) {
+      expect((error as ModuleKitError).code).toBe("listener-socket");
+    }
+    expect(() => endpoint("app", socketEnv("relative.sock"))).toThrow(
+      /absolute path/,
+    );
+    expect(allowedHosts("app", socketEnv("/run/x.sock"))).toContain(HOST);
+    expect(serveOptions("app", PRODUCTION)).toEqual({
+      hostname: "127.0.0.1",
+      port: 43100,
+    });
+  });
+
+  test("Bun.serve listens on the socket, and a running listener's socket is never removed", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mk-socket-"));
+    const path = join(dir, "app.sock");
+    const env = socketEnv(path);
+    const ask = () =>
+      // Caddy speaks plain HTTP to the App over the socket.
+      fetch(`http://${HOST}/api/x`, {
+        unix: path,
+        headers: {
+          host: HOST,
+          [GATEWAY_HEADERS.subject]: ALENA,
+          [GATEWAY_HEADERS.username]: "alena",
+          [GATEWAY_HEADERS.entry]: "app",
+          [GATEWAY_HEADERS.appRole]: "user",
+        },
+      } as RequestInit);
+    try {
+      const server = Bun.serve({
+        ...serveOptions("app", env),
+        fetch: (r) => Response.json(appAccess(r, "app", env)),
+      });
+      try {
+        expect(await (await ask()).json()).toMatchObject({
+          entry: "app",
+          appRole: "user",
+        });
+        // A second start computes its options and tries to listen: the live
+        // socket stays, the second listener fails, the first still answers.
+        const again = serveOptions("app", env);
+        expect(again).toEqual({ unix: path });
+        expect(() =>
+          Bun.serve({ ...again, fetch: () => new Response("second") }),
+        ).toThrow();
+        expect(await (await ask()).json()).toMatchObject({ entry: "app" });
+      } finally {
+        server.stop(true);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("in production nothing inside the server is the App's Admin", () => {
+    const unknown = {
+      entry: "unknown",
+      appRole: null,
+      person: null,
+      source: null,
+      reason: "no-identity",
+    } as const;
+    expect(deployment(PRODUCTION)).toBe("production");
+    expect(
+      appAccess(request({ host: "127.0.0.1:43100" }), "app", PRODUCTION),
+    ).toEqual(unknown);
+    expect(
+      appAccess(
+        request({ host: HOST, [GATEWAY_HEADERS.entry]: "local" }),
+        "app",
+        PRODUCTION,
+      ),
+    ).toEqual(unknown);
+    // Inferred production: the runtime sets the writer flag and no deployment.
+    const { LAZURIO_RUNTIME_DEPLOYMENT: _d, ...inferred } = {
+      ...PRODUCTION,
+      LAZURIO_RUNTIME_DATA_WRITER: "true",
+    };
+    expect(appAccess(request({ host: "localhost" }), "app", inferred)).toEqual(
+      unknown,
+    );
+    // Without an external origin in production nobody is stated, socket or port.
+    const { LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: _o, ...noOrigin } =
+      socketEnv("/run/lazurio-apps/deals/app.sock", {
+        LAZURIO_RUNTIME_DEPLOYMENT: "production",
+      });
+    expect(appAccess(request({ host: "127.0.0.1" }), "app", noOrigin)).toEqual(
+      unknown,
+    );
+    const {
+      LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: _p,
+      ...portNoOrigin
+    } = PRODUCTION;
+    expect(appAccess(request({ host: HOST }), "app", portNoOrigin)).toEqual(
+      unknown,
+    );
+    const { LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN: _e, ...envNoOrigin } =
+      ENVIRONMENT;
+    expect(appAccess(request({ host: HOST }), "app", envNoOrigin).reason).toBe(
+      "not-hosted",
+    );
+    // In an Environment both stay local, as before.
+    expect(
+      appAccess(request({ host: "127.0.0.1:43100" }), "app", ENVIRONMENT).entry,
+    ).toBe("local");
+    expect(
+      appAccess(
+        request({ host: HOST, [GATEWAY_HEADERS.entry]: "local" }),
+        "app",
+        ENVIRONMENT,
+      ).entry,
+    ).toBe("local");
+  });
+
+  test("a sibling Module through the gateway is a service, never a person; a forged one is unknown", () => {
+    const service = (extra: Record<string, string> = {}) =>
+      appAccess(
+        request({
+          host: HOST,
+          [GATEWAY_HEADERS.entry]: "service",
+          [GATEWAY_HEADERS.service]: "invoices",
+          ...extra,
+        }),
+        "app",
+        PRODUCTION,
+      );
+    expect(service()).toEqual({
+      entry: "service",
+      appRole: null,
+      person: null,
+      service: "invoices",
+      source: "gateway",
+      reason: null,
+    });
+    for (const forged of [
+      { [GATEWAY_HEADERS.subject]: ALENA },
+      { [GATEWAY_HEADERS.appRole]: "admin" },
+      { [GATEWAY_HEADERS.username]: "alena" },
+      { [GATEWAY_HEADERS.service]: "Invoices" },
+      { [GATEWAY_HEADERS.service]: "" },
+    ])
+      expect(service(forged).entry).toBe("unknown");
+    expect(
+      appAccess(
+        request({
+          host: "127.0.0.1",
+          [GATEWAY_HEADERS.entry]: "service",
+          [GATEWAY_HEADERS.service]: "invoices",
+        }),
+        "app",
+        PRODUCTION,
+      ).entry,
+    ).toBe("unknown");
+  });
 });
