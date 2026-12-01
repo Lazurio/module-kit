@@ -41,8 +41,8 @@ export interface NamedListener extends Listener {
 
 /** Where the App listens: a unix socket, when the runtime names one
  * (`LAZURIO_RUNTIME_LISTENER_<ID>_SOCKET`), else host and port as before.
- * On an Application host the socket's file permissions decide who may
- * connect: the gateway, never another account on the server. */
+ * On an Application host its file permissions, which the host sets, let only
+ * the gateway reach it, never another account on the server. */
 export type Endpoint =
   | Readonly<{
       socket: string;
@@ -174,8 +174,8 @@ export function endpoint(id: string, env: Environment = process.env): Endpoint {
 /** What `Bun.serve` needs to listen where Lazurio says: `{ unix }` for a
  * socket, else `{ hostname, port }`. Before a socket it removes a socket
  * left at that path by a crash; any other file there is an error. Who may
- * connect is the socket directory's permissions, which the Application host
- * sets; module-kit sets none. */
+ * connect is the Application host's to decide; module-kit sets no
+ * permission. */
 export function serveOptions(
   id: string,
   env: Environment = process.env,

@@ -130,9 +130,9 @@ role.
   the App, not against the Environment's operator. Do not forward it to a
   sibling or another service.
 - **On an Application host it is the socket.** The App listens on the unix
-  socket the runtime names (`serveOptions`), whose directory only the gateway
-  may open, so another account on the server cannot reach it and send a
-  person's statement. In production nothing from inside the server is the
+  socket the runtime names (`serveOptions`), which the Application host lets
+  only the gateway reach, so another account on the server cannot connect and
+  send a person's statement. In production nothing from inside the server is the
   App's Admin, and a sibling Module comes as a `service`.
 - **Transport is not the contract.** `GATEWAY_HEADERS` names the headers the
   gateway uses today so that a Module's own tests can build requests; read them
