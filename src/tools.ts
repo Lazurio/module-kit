@@ -221,6 +221,8 @@ export interface AppInfo {
  * the input or the answer. */
 export interface ToolAuditEvent {
   readonly event: "agent-tool";
+  /** When the call ended, ISO 8601 in UTC. */
+  readonly at: string;
   readonly channel: ToolChannel;
   readonly tool: string;
   readonly entry: AppAccess["entry"];
@@ -271,6 +273,53 @@ export interface ToolRegistry {
 }
 
 const TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+
+/** One line of the record of a write that does not go through a tool (the
+ * App's own API for its page): who wrote and how it ended, never the data
+ * (Lazurio Module Standard, the App contract, point 6). */
+export interface WriteAuditEvent {
+  readonly event: "data-write";
+  /** When the write ended, ISO 8601 in UTC. */
+  readonly at: string;
+  readonly channel: "page";
+  /** What the App did, in its own words (`save_offer`, `delete_item`),
+   * never the data. */
+  readonly action: string;
+  readonly entry: AppAccess["entry"];
+  readonly subject: string | null;
+  readonly appRole: AppAccess["appRole"];
+  readonly outcome: "ok" | RefusalCode | (string & {});
+  readonly durationMs: number | null;
+}
+
+/** Records one write of the App's own API, as the registry records a tool
+ * call: by default one JSON line on stdout, which the Application host's
+ * journal keeps. Returns the line it recorded. */
+export function recordWrite(
+  access: AppAccess,
+  write: {
+    readonly action: string;
+    readonly outcome: WriteAuditEvent["outcome"];
+    readonly durationMs?: number;
+  },
+  audit: (event: WriteAuditEvent) => void = (event) =>
+    console.log(JSON.stringify(event)),
+): WriteAuditEvent {
+  const event: WriteAuditEvent = {
+    event: "data-write",
+    at: new Date().toISOString(),
+    channel: "page",
+    action: write.action,
+    entry: access.entry,
+    subject: access.person?.subject ?? null,
+    appRole: access.appRole,
+    outcome: write.outcome,
+    durationMs:
+      write.durationMs === undefined ? null : Math.round(write.durationMs),
+  };
+  audit(event);
+  return event;
+}
 
 /** Whether this App may change data now. `LAZURIO_RUNTIME_DATA_WRITER=true`
  * writes and any other value does not. Without it, a runtime that states
@@ -567,6 +616,7 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     const finish = (result: ToolResult<object>) => {
       audit({
         event: "agent-tool",
+        at: new Date().toISOString(),
         channel,
         tool: tools.has(name) ? name : "(unknown)",
         effect: tools.get(name)?.effect ?? null,

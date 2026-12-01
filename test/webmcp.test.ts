@@ -8,7 +8,9 @@ import {
 } from "../src/tools-testing.ts";
 import {
   type ModelContextLike,
+  readAppMode,
   registerAgentTools,
+  UNKNOWN_APP_MODE,
   type WebMcpTool,
 } from "../src/webmcp.ts";
 
@@ -223,5 +225,82 @@ describe("registerAgentTools", () => {
       reason: "unavailable",
       message: "The App answered HTTP 502.",
     });
+  });
+});
+
+describe("readAppMode", () => {
+  test("the writer says it may write, the read-only copy says it may not, with the role", async () => {
+    expect(
+      await readAppMode({
+        fetch: pageFetch(makeRegistry(true), { role: "user" }),
+      }),
+    ).toEqual({
+      known: true,
+      canWrite: true,
+      deployment: "production",
+      appRole: "user",
+    });
+    expect(
+      await readAppMode({
+        fetch: pageFetch(makeRegistry(false), { role: "admin" }),
+      }),
+    ).toEqual({
+      known: true,
+      canWrite: false,
+      deployment: "production",
+      appRole: "admin",
+    });
+  });
+
+  test("no answer, a refusal or a broken answer is unknown and read only, never a throw", async () => {
+    // The gateway states nobody: the registry refuses with 403.
+    expect(
+      await readAppMode({
+        fetch: pageFetch(makeRegistry(true), { role: "none" }),
+      }),
+    ).toBe(UNKNOWN_APP_MODE);
+    const failing = (async () => {
+      throw new TypeError("network down");
+    }) as unknown as typeof fetch;
+    expect(await readAppMode({ fetch: failing })).toBe(UNKNOWN_APP_MODE);
+    const html = (async () =>
+      new Response("<html>", { status: 200 })) as unknown as typeof fetch;
+    expect(await readAppMode({ fetch: html })).toBe(UNKNOWN_APP_MODE);
+    const noFlag = (async () =>
+      Response.json({
+        ok: true,
+        data: { module: "records" },
+      })) as unknown as typeof fetch;
+    expect(await readAppMode({ fetch: noFlag })).toBe(UNKNOWN_APP_MODE);
+    expect(UNKNOWN_APP_MODE).toEqual({
+      known: false,
+      canWrite: false,
+      deployment: null,
+      appRole: null,
+    });
+  });
+
+  test("it calls get_app_context once on the page endpoint, as the page's own POST", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const spy = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        ...(init === undefined ? {} : { init }),
+      });
+      return Response.json({
+        ok: true,
+        data: { can_write: true, deployment: "environment", app_role: null },
+      });
+    }) as typeof fetch;
+    expect(await readAppMode({ fetch: spy, endpoint: "/tools/" })).toEqual({
+      known: true,
+      canWrite: true,
+      deployment: "environment",
+      appRole: null,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("/tools/get_app_context");
+    expect(calls[0]?.init?.method).toBe("POST");
+    expect(calls[0]?.init?.credentials).toBe("same-origin");
   });
 });

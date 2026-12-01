@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { appAccess } from "../src/index.ts";
 import {
   AGENT_PUBLICATION_IN_PRODUCTION,
   createToolRegistry,
   dataWriter,
   defineTool,
   deployment,
+  recordWrite,
   type StandardSchemaV1,
   type ToolAuditEvent,
   type ToolDefinition,
+  type WriteAuditEvent,
 } from "../src/tools.ts";
 import {
   gatewayRequest,
@@ -18,8 +21,12 @@ import {
   mcpToolNames,
   mcpTools,
   pageTool,
+  pageToolNames,
+  readOnlyEnvironment,
   TEST_ORIGIN,
   TEST_SUBJECT,
+  toolsByRole,
+  writeRefusals,
 } from "../src/tools-testing.ts";
 
 /** A tiny Standard Schema: an object with the given required string fields. */
@@ -581,28 +588,33 @@ describe("/mcp transport", () => {
     const audited = registry(hostedEnvironment({ writer: true }), audit);
     await mcpTool(audited, "find_records", { query: "secret-query" });
     await mcpTool(audited, "prepare_record_approval", { id: "r1" });
-    expect(audit.map(({ durationMs: _d, ...event }) => event)).toEqual([
-      {
-        event: "agent-tool",
-        channel: "mcp",
-        tool: "find_records",
-        effect: "read",
-        entry: "app",
-        subject: TEST_SUBJECT,
-        appRole: "user",
-        outcome: "ok",
-      },
-      {
-        event: "agent-tool",
-        channel: "mcp",
-        tool: "prepare_record_approval",
-        effect: "prepare",
-        entry: "app",
-        subject: TEST_SUBJECT,
-        appRole: "user",
-        outcome: "forbidden",
-      },
-    ]);
+    // Each line says when the call ended, in UTC.
+    for (const event of audit)
+      expect(event.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    expect(audit.map(({ durationMs: _d, at: _at, ...event }) => event)).toEqual(
+      [
+        {
+          event: "agent-tool",
+          channel: "mcp",
+          tool: "find_records",
+          effect: "read",
+          entry: "app",
+          subject: TEST_SUBJECT,
+          appRole: "user",
+          outcome: "ok",
+        },
+        {
+          event: "agent-tool",
+          channel: "mcp",
+          tool: "prepare_record_approval",
+          effect: "prepare",
+          entry: "app",
+          subject: TEST_SUBJECT,
+          appRole: "user",
+          outcome: "forbidden",
+        },
+      ],
+    );
     expect(JSON.stringify(audit)).not.toContain("secret-query");
   });
 });
@@ -992,5 +1004,104 @@ describe("dataWriter in a runtime that states production (#9)", () => {
     ).result.tools.map((tool) => tool.name);
     expect(names).not.toContain("save_record_draft");
     expect(names).toContain("find_records");
+  });
+});
+
+describe("testing helpers for roles and a read-only copy", () => {
+  test("readOnlyEnvironment is a hosted copy that does not write", () => {
+    const env = readOnlyEnvironment();
+    expect(env.LAZURIO_RUNTIME_DATA_WRITER).toBe("false");
+    expect(env).toEqual(hostedEnvironment({ writer: false }));
+  });
+
+  test("toolsByRole lists what a User and an Admin see on /mcp and on the page, writer and copy", async () => {
+    const copy = registry(readOnlyEnvironment());
+    const writing = await toolsByRole(writer);
+    const reading = await toolsByRole(copy);
+    expect(writing.mcp).toEqual(writing.page);
+    expect(reading.mcp).toEqual(reading.page);
+    expect(writing.mcp.user).toContain("save_record_draft");
+    expect(reading.mcp.admin).not.toContain("save_record_draft");
+    expect(reading.mcp.admin).toContain("get_app_context");
+    expect(await pageToolNames(copy, { role: "user" })).toEqual(
+      reading.page.user,
+    );
+  });
+
+  test("writeRefusals reports data_read_only on both paths in a copy, and nothing for the writer", async () => {
+    const input = { id: "r1", title: "x", base_revision: "a" };
+    expect(
+      await writeRefusals(
+        registry(readOnlyEnvironment()),
+        "save_record_draft",
+        input,
+      ),
+    ).toEqual({
+      mcp: "data_read_only",
+      page: "data_read_only",
+    });
+    const missing = { id: "nope", title: "x", base_revision: "a" };
+    expect(await writeRefusals(writer, "save_record_draft", missing)).toEqual({
+      mcp: "not_found",
+      page: "not_found",
+    });
+  });
+});
+
+describe("recordWrite: the record of a write outside the tools", () => {
+  test("one line with who, what and how it ended, never the data", () => {
+    const lines: WriteAuditEvent[] = [];
+    const access = appAccess(
+      gatewayRequest("/api/offers", {
+        caller: { role: "admin" },
+        method: "PUT",
+        body: { secret: "obsah" },
+      }),
+      "app",
+      hostedEnvironment({ writer: true }),
+    );
+    const event = recordWrite(
+      access,
+      { action: "save_offer", outcome: "ok", durationMs: 12.4 },
+      (line) => lines.push(line),
+    );
+    expect(lines).toEqual([event]);
+    expect(event).toMatchObject({
+      event: "data-write",
+      channel: "page",
+      action: "save_offer",
+      entry: "app",
+      subject: TEST_SUBJECT,
+      appRole: "admin",
+      outcome: "ok",
+      durationMs: 12,
+    });
+    expect(event.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    expect(JSON.stringify(event)).not.toContain("obsah");
+  });
+
+  test("a refusal is recorded with its reason, and by default as one JSON line on stdout", () => {
+    const access = appAccess(
+      gatewayRequest("/api/offers", {
+        caller: { role: "user" },
+        method: "PUT",
+        body: {},
+      }),
+      "app",
+      readOnlyEnvironment(),
+    );
+    const printed: string[] = [];
+    const original = console.log;
+    console.log = (line: string) => printed.push(line);
+    try {
+      recordWrite(access, { action: "save_offer", outcome: "data_read_only" });
+    } finally {
+      console.log = original;
+    }
+    expect(printed).toHaveLength(1);
+    const line = JSON.parse(printed[0] ?? "{}") as WriteAuditEvent;
+    expect(line.outcome).toBe("data_read_only");
+    expect(line.durationMs).toBeNull();
+    expect(line.appRole).toBe("user");
   });
 });

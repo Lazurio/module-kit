@@ -205,3 +205,79 @@ export async function pageTool(
     body: (await response.json()) as Record<string, unknown>,
   };
 }
+
+/** A runtime environment of a read-only copy of an App on an Application
+ * host (`LAZURIO_RUNTIME_DATA_WRITER=false`): build a second registry with it
+ * to test what a read-only copy offers and refuses. */
+export function readOnlyEnvironment(
+  options: {
+    readonly origin?: string;
+    readonly listener?: string;
+    readonly extra?: Readonly<Record<string, string>>;
+  } = {},
+): Record<string, string> {
+  return hostedEnvironment({ ...options, writer: false });
+}
+
+/** The tool names the page endpoint lists for a caller. */
+export async function pageToolNames(
+  registry: ToolRegistry,
+  caller: GatewayCaller,
+  appOrigin: string = TEST_ORIGIN,
+): Promise<string[]> {
+  const response = await registry.handlePage(
+    gatewayRequest("/api/agent-tools", { caller, appOrigin }),
+  );
+  if (response === null) throw new Error("The page endpoint did not answer.");
+  const body = (await response.json()) as {
+    tools?: Array<{ name: string }>;
+  };
+  return (body.tools ?? []).map((tool) => tool.name).sort();
+}
+
+/** Which tools an Application User and an Application Admin see, on `/mcp`
+ * and on the page, in one registry. Build it once with
+ * `hostedEnvironment({ writer: true })` and once with
+ * `readOnlyEnvironment()` to compare the writer with a read-only copy. */
+export async function toolsByRole(
+  registry: ToolRegistry,
+  appOrigin: string = TEST_ORIGIN,
+): Promise<{
+  readonly mcp: { readonly user: string[]; readonly admin: string[] };
+  readonly page: { readonly user: string[]; readonly admin: string[] };
+}> {
+  const user: GatewayCaller = { role: "user" };
+  const admin: GatewayCaller = { role: "admin" };
+  return {
+    mcp: {
+      user: await mcpToolNames(registry, user, appOrigin),
+      admin: await mcpToolNames(registry, admin, appOrigin),
+    },
+    page: {
+      user: await pageToolNames(registry, user, appOrigin),
+      admin: await pageToolNames(registry, admin, appOrigin),
+    },
+  };
+}
+
+/** Calls a tool that changes data on both paths, `/mcp` and the page, and
+ * returns each refusal's reason, or `null` where the call went through. In a
+ * read-only copy both are `data_read_only`. */
+export async function writeRefusals(
+  registry: ToolRegistry,
+  name: string,
+  input: unknown,
+  caller: GatewayCaller = { role: "admin" },
+  appOrigin: string = TEST_ORIGIN,
+): Promise<{ readonly mcp: string | null; readonly page: string | null }> {
+  const viaMcp = await mcpTool(registry, name, input, caller, appOrigin);
+  const viaPage = await pageTool(registry, name, input, caller, appOrigin);
+  const reasonOf = (value: Record<string, unknown>): string | null =>
+    value.ok === false && typeof value.reason === "string"
+      ? value.reason
+      : null;
+  return {
+    mcp: viaMcp.isError ? reasonOf(viaMcp.structured) : null,
+    page: reasonOf(viaPage.body),
+  };
+}
