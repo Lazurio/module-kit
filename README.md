@@ -215,6 +215,29 @@ const tools = await registerAgentTools({
 // After a sign-in or a role change: await tools.refresh();
 ```
 
+**May the page write now** (Lazurio Module Standard, the App contract, point
+7). The page asks the same question an agent asks, through
+`get_app_context` from its own origin, so the App needs no endpoint of its
+own for it:
+
+```ts
+import { readAppMode } from "@lazurio/module-kit/webmcp";
+
+const mode = await readAppMode(); // { known, canWrite, deployment, appRole }
+if (!mode.known) {
+  // No answer (the server is away, the session ended): keep reading, hide
+  // saving, sending and drafts, and say so with a way to try again.
+  showNotice("Teď nejde ověřit, jestli můžete upravovat. Zkusit znovu?", retry);
+} else if (!mode.canWrite) {
+  // A read-only copy: reading only, without saving, sending or drafts.
+  showReadOnly();
+}
+```
+
+Until the answer comes, `UNKNOWN_APP_MODE` holds: edits stay hidden and the
+page claims nothing. `readAppMode` never throws. Whatever the page shows, the
+server still refuses a write in a read-only copy (`data_read_only`).
+
 **Effects** (Lazurio Module Standard, "Effects and publication"; decision D1
 of LZD-0037). `read` changes nothing (finding, reading, computing, producing a
 file such as a PDF) and is offered in the read-only mode as well. `prepare`
@@ -261,7 +284,13 @@ states them (`gatewayRequest`, `hostedEnvironment`, `localEnvironment`) and
 calls the registry (`mcpCall`, `mcpToolNames`, `mcpTools`, `mcpTool`,
 `pageTool`), so a Module tests the list per role, the refusal without a role,
 writes in the read-only mode, `record_changed` on both transports, and that
-each publication is listed with `destructiveHint: true` (`mcpTools`).
+each publication is listed with `destructiveHint: true` (`mcpTools`). For the
+App contract's point 8, build the registry twice, with
+`hostedEnvironment({ writer: true })` and with `readOnlyEnvironment()`:
+`toolsByRole(registry)` returns what an Application User and an Application
+Admin see on `/mcp` and on the page (`pageToolNames`), and
+`writeRefusals(registry, tool, input)` calls a writing tool on both paths and
+returns each refusal's reason, `data_read_only` in a copy.
 
 ## Bun.serve
 

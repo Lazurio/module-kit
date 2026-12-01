@@ -18,8 +18,12 @@ import {
   mcpToolNames,
   mcpTools,
   pageTool,
+  pageToolNames,
+  readOnlyEnvironment,
   TEST_ORIGIN,
   TEST_SUBJECT,
+  toolsByRole,
+  writeRefusals,
 } from "../src/tools-testing.ts";
 
 /** A tiny Standard Schema: an object with the given required string fields. */
@@ -992,5 +996,46 @@ describe("dataWriter in a runtime that states production (#9)", () => {
     ).result.tools.map((tool) => tool.name);
     expect(names).not.toContain("save_record_draft");
     expect(names).toContain("find_records");
+  });
+});
+
+describe("testing helpers for roles and a read-only copy", () => {
+  test("readOnlyEnvironment is a hosted copy that does not write", () => {
+    const env = readOnlyEnvironment();
+    expect(env.LAZURIO_RUNTIME_DATA_WRITER).toBe("false");
+    expect(env).toEqual(hostedEnvironment({ writer: false }));
+  });
+
+  test("toolsByRole lists what a User and an Admin see on /mcp and on the page, writer and copy", async () => {
+    const copy = registry(readOnlyEnvironment());
+    const writing = await toolsByRole(writer);
+    const reading = await toolsByRole(copy);
+    expect(writing.mcp).toEqual(writing.page);
+    expect(reading.mcp).toEqual(reading.page);
+    expect(writing.mcp.user).toContain("save_record_draft");
+    expect(reading.mcp.admin).not.toContain("save_record_draft");
+    expect(reading.mcp.admin).toContain("get_app_context");
+    expect(await pageToolNames(copy, { role: "user" })).toEqual(
+      reading.page.user,
+    );
+  });
+
+  test("writeRefusals reports data_read_only on both paths in a copy, and nothing for the writer", async () => {
+    const input = { id: "r1", title: "x", base_revision: "a" };
+    expect(
+      await writeRefusals(
+        registry(readOnlyEnvironment()),
+        "save_record_draft",
+        input,
+      ),
+    ).toEqual({
+      mcp: "data_read_only",
+      page: "data_read_only",
+    });
+    const missing = { id: "nope", title: "x", base_revision: "a" };
+    expect(await writeRefusals(writer, "save_record_draft", missing)).toEqual({
+      mcp: "not_found",
+      page: "not_found",
+    });
   });
 });

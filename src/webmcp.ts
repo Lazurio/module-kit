@@ -82,6 +82,84 @@ async function answer(response: Response): Promise<unknown> {
   }
 }
 
+/** What the page may offer now (Lazurio Module Standard, the App contract,
+ * point 7): the one "may I write" the server's `dataWriter` decides, read
+ * through `get_app_context` from the page's own origin, the same answer an
+ * agent gets. `known: false` means the answer did not come (the server is
+ * away, the session ended, an older App): then `canWrite` is false, so the
+ * page hides saving, sending and drafts and says why. The server refuses a
+ * write in a read-only copy whatever the page shows (`data_read_only`). */
+export interface AppMode {
+  /** Whether the answer came. */
+  readonly known: boolean;
+  /** Whether this person may change data here now. */
+  readonly canWrite: boolean;
+  /** A production Application or a Module version in an Environment. */
+  readonly deployment: "production" | "environment" | null;
+  /** The person's application role, when they came as an Application User
+   * or Admin. */
+  readonly appRole: "user" | "admin" | null;
+}
+
+/** The mode while nothing is known: read only. */
+export const UNKNOWN_APP_MODE: AppMode = Object.freeze({
+  known: false,
+  canWrite: false,
+  deployment: null,
+  appRole: null,
+});
+
+export interface ReadAppModeOptions {
+  /** The page endpoints of the server registry (default `/api/agent-tools`). */
+  readonly endpoint?: string;
+  readonly fetch?: typeof fetch;
+  readonly signal?: AbortSignal;
+}
+
+/** Asks the App's server once whether this person may write now. Never
+ * throws: anything but a valid answer is `UNKNOWN_APP_MODE`. */
+export async function readAppMode(
+  options: ReadAppModeOptions = {},
+): Promise<AppMode> {
+  const endpoint = (options.endpoint ?? "/api/agent-tools").replace(/\/$/, "");
+  const doFetch = options.fetch ?? fetch;
+  try {
+    const response = await doFetch(`${endpoint}/get_app_context`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      credentials: "same-origin",
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    if (!response.ok) return UNKNOWN_APP_MODE;
+    const body = (await response.json()) as {
+      ok?: unknown;
+      data?: {
+        can_write?: unknown;
+        deployment?: unknown;
+        app_role?: unknown;
+      };
+    };
+    const data = body.data;
+    if (body.ok !== true || typeof data?.can_write !== "boolean")
+      return UNKNOWN_APP_MODE;
+    return {
+      known: true,
+      canWrite: data.can_write,
+      deployment:
+        data.deployment === "production" || data.deployment === "environment"
+          ? data.deployment
+          : null,
+      appRole:
+        data.app_role === "user" || data.app_role === "admin"
+          ? data.app_role
+          : null,
+    };
+  } catch {
+    return UNKNOWN_APP_MODE;
+  }
+}
+
 /** Registers the App's tools for agents on this page. */
 export async function registerAgentTools(
   options: RegisterAgentToolsOptions = {},
