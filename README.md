@@ -269,8 +269,30 @@ for an expected outcome. The common reasons are `identity_unavailable`,
 (with `current_revision`), `data_read_only`, `unavailable` and
 `internal_error`; a Module adds domain reasons of its own. On `/mcp` a refusal
 is a tool result with `isError` and `structuredContent`; a file is an embedded
-resource. Every call writes one audit line (channel, tool, effect, entry,
-subject, role, outcome, duration), never the input or the answer.
+resource. Every call writes one audit line (when, channel, tool, effect,
+entry, subject, role, outcome, duration), never the input or the answer.
+
+**A write outside the tools** (the App contract, point 6). A write the
+page makes through the App's own API is recorded the same way with
+`recordWrite(access, { action, outcome, durationMs? })`: one `data-write` line
+with when, who (`subject`, role), what the App did in its own words and how
+it ended (`ok` or the refusal's reason), never the data. By default each line
+goes to stdout as JSON, which the Application host's journal keeps for as long
+as it keeps the App's log. A request the gateway refuses never reaches the
+App, so it is not in this record.
+
+```ts
+import { appAccess } from "@lazurio/module-kit";
+import { dataWriter, recordWrite } from "@lazurio/module-kit/tools";
+
+const access = appAccess(request);
+if (!dataWriter(access)) {
+  recordWrite(access, { action: "save_offer", outcome: "data_read_only" });
+  return Response.json({ reason: "data_read_only" }, { status: 409 });
+}
+await saveOffer(input);
+recordWrite(access, { action: "save_offer", outcome: "ok" });
+```
 
 **A data layer that decides by the method.** Every tool call is a `POST`.
 An App whose data layer chooses a read or a write path by the HTTP method asks
