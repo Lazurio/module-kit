@@ -1105,3 +1105,30 @@ describe("recordWrite: the record of a write outside the tools", () => {
     expect(line.appRole).toBe("user");
   });
 });
+
+describe("a service and the tools for agents", () => {
+  test("a sibling Module, a service, sees no tool and is refused a call on both paths", async () => {
+    const service = { role: "none" } as const;
+    const headers = {
+      "x-lazurio-entry": "service",
+      "x-lazurio-service": "invoices",
+    };
+    const listed = await writer.handlePage(
+      gatewayRequest("/api/agent-tools", { caller: service, headers }),
+    );
+    if (listed === null) throw new Error("The page endpoint did not answer.");
+    expect(((await listed.json()) as { tools: unknown[] }).tools).toEqual([]);
+    const called = await writer.handlePage(
+      gatewayRequest("/api/agent-tools/find_records", {
+        caller: service,
+        headers,
+        origin: TEST_ORIGIN,
+        body: { query: "x" },
+      }),
+    );
+    if (called === null) throw new Error("The page endpoint did not answer.");
+    expect(((await called.json()) as { reason: string }).reason).toBe(
+      "forbidden",
+    );
+  });
+});

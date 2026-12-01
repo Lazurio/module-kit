@@ -21,17 +21,20 @@ __all__ = [
     "GATEWAY_HEADERS",
     "AppAccess",
     "AppPerson",
+    "Endpoint",
     "HealthResponse",
     "Listener",
     "ModuleKitError",
     "app_access",
+    "deployment",
+    "endpoint",
     "health",
     "is_lazurio_username",
     "listener",
     "listener_variable_key",
 ]
 
-ErrorCode = Literal["listener-missing", "listeners-invalid", "environment-missing"]
+ErrorCode = Literal["listener-missing", "listener-socket", "listeners-invalid", "environment-missing"]
 
 
 class ModuleKitError(Exception):
@@ -79,6 +82,12 @@ def listener(listener_id: str, env: Mapping[str, str] | None = None) -> Listener
     origin_name = f"{prefix}_EXTERNAL_ORIGIN"
     host = environment.get(host_name, "")
     if host.strip() == "":
+        if environment.get(f"{prefix}_SOCKET", "") != "":
+            raise ModuleKitError(
+                "listener-socket",
+                f"{prefix}_SOCKET names a unix socket and there is no host and port; "
+                "listen with endpoint(listener_id)",
+            )
         raise ModuleKitError(
             "listener-missing",
             f"{host_name} is not set; start the App through Lazurio (lazurio module start)",
@@ -102,6 +111,57 @@ def listener(listener_id: str, env: Mapping[str, str] | None = None) -> Listener
             f"{origin_name} is not an origin (https://<host>, no path): {json.dumps(raw_origin)}",
         )
     return Listener(host, port, origin)
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    """Where the App listens: a unix socket when the runtime names one
+    (``LAZURIO_RUNTIME_LISTENER_<ID>_SOCKET``), else host and port. On an
+    Application host the socket directory's permissions decide who may
+    connect; module-kit sets none."""
+
+    socket: str | None
+    host: str | None
+    port: int | None
+    external_origin: str | None
+
+
+def endpoint(listener_id: str, env: Mapping[str, str] | None = None) -> Endpoint:
+    """The unix socket of one declared listener when its ``_SOCKET`` names an
+    absolute path, else its host and port (``listener``)."""
+    environment = os.environ if env is None else env
+    prefix = f"LAZURIO_RUNTIME_LISTENER_{listener_variable_key(listener_id)}"
+    socket_name, origin_name = f"{prefix}_SOCKET", f"{prefix}_EXTERNAL_ORIGIN"
+    socket = environment.get(socket_name, "")
+    if socket == "":
+        found = listener(listener_id, environment)
+        return Endpoint(None, found.host, found.port, found.external_origin)
+    if not socket.startswith("/") or "\x00" in socket or "\n" in socket:
+        raise ModuleKitError(
+            "listener-missing", f"{socket_name} is not an absolute path: {json.dumps(socket)}"
+        )
+    raw_origin = environment.get(origin_name, "")
+    if raw_origin == "":
+        return Endpoint(socket, None, None, None)
+    origin = _parse_origin(raw_origin)
+    if origin is None:
+        raise ModuleKitError(
+            "listener-missing",
+            f"{origin_name} is not an origin (https://<host>, no path): {json.dumps(raw_origin)}",
+        )
+    return Endpoint(socket, None, None, origin)
+
+
+def deployment(env: Mapping[str, str] | None = None) -> Literal["production", "environment"]:
+    """Where this App runs, as ``deployment`` of the TypeScript package: an
+    Application on an Application host (``production``) or a Module version in
+    an Environment; without ``LAZURIO_RUNTIME_DEPLOYMENT`` an App whose runtime
+    sets ``LAZURIO_RUNTIME_DATA_WRITER`` is on an Application host."""
+    environment = os.environ if env is None else env
+    stated = environment.get("LAZURIO_RUNTIME_DEPLOYMENT")
+    if stated in ("production", "environment"):
+        return "production" if stated == "production" else "environment"
+    return "environment" if "LAZURIO_RUNTIME_DATA_WRITER" not in environment else "production"
 
 
 class HealthResponse(NamedTuple):
@@ -141,6 +201,7 @@ GATEWAY_HEADERS: Mapping[str, str] = MappingProxyType(
         "username": "x-auth-request-preferred-username",
         "entry": "x-lazurio-entry",
         "app_role": "x-lazurio-app-role",
+        "service": "x-lazurio-service",
     }
 )
 """How the Environment's gateway carries its statement to the App. Internal
@@ -149,7 +210,7 @@ Module's own tests."""
 
 _SUBJECT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
-Entry = Literal["environment", "app", "local", "unknown"]
+Entry = Literal["environment", "app", "service", "local", "unknown"]
 AppRole = Literal["admin", "user"]
 Source = Literal["gateway", "auth"]
 Reason = Literal["not-hosted", "not-through-gateway", "local-entry", "no-identity"]
@@ -178,7 +239,9 @@ class AppAccess:
     Organization gave), ``local`` (a request from inside the Environment: an
     Application Admin without a name) or ``unknown`` (no role). With a person
     ``source`` says who stated it and ``reason`` is ``None``; without one
-    ``source`` is ``None`` and ``reason`` says why. Fields and values never
+    ``source`` is ``None`` and ``reason`` says why. ``service`` (with no role
+    and no person) is another Module calling this App's API. In production a
+    request from inside the server is ``unknown``. Fields and values never
     change meaning or disappear."""
 
     entry: Entry
@@ -186,6 +249,10 @@ class AppAccess:
     person: AppPerson | None
     source: Source | None
     reason: Reason | None
+    service: str | None = None
+    """The calling Module's slug when ``entry`` is ``service``: another
+    Module's App calling this App's API through the gateway's own socket for
+    that pair, never a person."""
 
 
 def is_lazurio_username(value: object) -> bool:
@@ -218,6 +285,7 @@ def _header(headers: Mapping[str, str], name: str) -> str | _Repeated | None:
 
 _HOST = re.compile(r"(\[[^\]]*\]|[^:\[\]]*)(?::[0-9]*)?")
 _LOOPBACK_HOST = re.compile(r"127(?:\.[0-9]{1,3}){3}|localhost|\[::1\]")
+_SERVICE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def _hostname(host: str | _Repeated | None) -> str | None:
@@ -243,21 +311,34 @@ def app_access(
     ``unknown``, never a role. A loopback Host is ``local``; any other Host is
     ``unknown``. Read it per request, never cache it. Raises
     ``listener-missing`` like ``listener``."""
-    origin = listener(listener_id, env).external_origin
+    origin = endpoint(listener_id, env).external_origin
+    production = deployment(env) == "production"
     unknown = AppAccess("unknown", None, None, None, "no-identity")
     if origin is None:
         return AppAccess("local", "admin", None, None, "not-hosted")
     host = _hostname(_header(headers, "host"))
     if host != _hostname(urlsplit(origin).netloc):
-        if host is not None and _LOOPBACK_HOST.fullmatch(host):
+        if host is not None and _LOOPBACK_HOST.fullmatch(host) and not production:
             return AppAccess("local", "admin", None, None, "not-through-gateway")
         return unknown
     entry = _header(headers, GATEWAY_HEADERS["entry"])
     subject = _header(headers, GATEWAY_HEADERS["subject"])
     username = _header(headers, GATEWAY_HEADERS["username"])
     role = _header(headers, GATEWAY_HEADERS["app_role"])
-    if entry == "local" and subject is None and username is None and role is None:
+    if entry == "local" and not production and subject is None and username is None and role is None:
         return AppAccess("local", "admin", None, None, "local-entry")
+    if entry == "service":
+        service = _header(headers, GATEWAY_HEADERS["service"])
+        if (
+            subject is None
+            and username is None
+            and role is None
+            and isinstance(service, str)
+            and len(service) <= 63
+            and _SERVICE.fullmatch(service) is not None
+        ):
+            return AppAccess("service", None, None, "gateway", None, service)
+        return unknown
     if not isinstance(subject, str) or _SUBJECT.fullmatch(subject) is None:
         return unknown
     person = AppPerson(

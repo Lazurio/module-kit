@@ -17,7 +17,15 @@
  * layer (repository-db in `app/v3`, Dolt in `app/v4`) changes under the tools
  * without changing them.
  */
-import { type AppAccess, appAccess, listener } from "./index.ts";
+import {
+  type AppAccess,
+  appAccess,
+  type Deployment,
+  deployment,
+  endpoint,
+} from "./index.ts";
+
+export { type Deployment, deployment };
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -75,7 +83,6 @@ export type ToolChannel = "mcp" | "webmcp";
 
 /** Where the App runs: an Organization's production application on an
  * Application host, or a Module version in an Environment. */
-export type Deployment = "production" | "environment";
 
 /** A JSON Schema object, as MCP and WebMCP carry it. */
 export type JsonSchema = Readonly<Record<string, unknown>>;
@@ -336,17 +343,6 @@ export function dataWriter(
   return access.entry === "local" || access.entry === "environment";
 }
 
-/** Where the App runs. Until the runtime states it explicitly
- * (Lazurio/LazurioPlatform#1041), an App on an Application host is the one
- * whose runtime sets `LAZURIO_RUNTIME_DATA_WRITER`. */
-export function deployment(env: Environment = process.env): Deployment {
-  const stated = env.LAZURIO_RUNTIME_DEPLOYMENT;
-  if (stated === "production" || stated === "environment") return stated;
-  return env.LAZURIO_RUNTIME_DATA_WRITER === undefined
-    ? "environment"
-    : "production";
-}
-
 const EMPTY_INPUT: StandardSchemaV1<unknown, Record<string, never>> = {
   "~standard": {
     version: 1,
@@ -551,15 +547,17 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
       );
     tools.set(tool.name, tool as ToolDefinition<unknown>);
   }
-  const own = listener(listenerId, env);
+  const own = endpoint(listenerId, env);
   /** The origins this App itself is served from: its external origin behind
    * a gateway, else its own loopback listener (scheme, host and port). */
   const ownOrigins: ReadonlySet<string> = new Set(
     own.externalOrigin !== null
       ? [new URL(own.externalOrigin).origin]
-      : ["127.0.0.1", "localhost", "[::1]"].map(
-          (host) => `http://${host}:${own.port}`,
-        ),
+      : own.port === null
+        ? []
+        : ["127.0.0.1", "localhost", "[::1]"].map(
+            (host) => `http://${host}:${own.port}`,
+          ),
   );
 
   /** Whether an `Origin` is exactly one of this App's own origins; anything
@@ -579,6 +577,13 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     access: KnownAccess,
     canWrite: boolean,
   ): ToolRefusal | null => {
+    // A sibling Module calls the App's API as a service; the tools for agents
+    // are for people and their agents, never offered to a service.
+    if (access.entry === "service")
+      return refusal(
+        "forbidden",
+        "A service calls the App's API, not its tools for agents.",
+      );
     if (tool.minRole === "admin" && access.appRole !== "admin")
       return refusal(
         "forbidden",

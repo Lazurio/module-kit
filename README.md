@@ -13,7 +13,7 @@ no runtime dependencies, and anything beyond that belongs in the Module itself.
 ## Install
 
 ```sh
-bun add github:Lazurio/module-kit#v0.4.0
+bun add github:Lazurio/module-kit#v0.9.0
 ```
 
 The package ships TypeScript sources (`exports` and `types` point at
@@ -50,7 +50,10 @@ try {
 
 | Function | Returns |
 | --- | --- |
-| `listener(id, env = process.env)` | `{ host, port, externalOrigin }` (`externalOrigin` is `null` unless hosted); throws `listener-missing` |
+| `listener(id, env = process.env)` | `{ host, port, externalOrigin }` (`externalOrigin` is `null` unless hosted); throws `listener-missing`; `listener-socket` when the runtime names only a socket |
+| `endpoint(id, env = process.env)` | where the App listens: `{ socket, host: null, port: null, externalOrigin }` when `LAZURIO_RUNTIME_LISTENER_<ID>_SOCKET` names a unix socket (an Application host), else `{ socket: null, host, port, externalOrigin }` |
+| `serveOptions(id, env = process.env)` | `{ unix }` or `{ hostname, port }` for `Bun.serve`; before a socket it removes one left by a crash, and refuses any other file at that path |
+| `deployment(env = process.env)` | `production` on an Application host, else `environment` (also exported from `/tools`) |
 | `listeners(env)` | every listener as `{ id, host, port, externalOrigin }`, from `LAZURIO_RUNTIME_LISTENERS_JSON` when present, else derived from `LAZURIO_RUNTIME_LISTENER_*`; a malformed JSON value throws `listeners-invalid` |
 | `runtimeIdentity(env)` | `{ schemaVersion, appId, entrypointId }` from `LAZURIO_RUNTIME_SCHEMA_VERSION`, `_APP_ID` and `_ENTRYPOINT_ID`, or `null` |
 | `allowedHosts(id, env)` | the external origin's hostname (if any) plus `localhost`, `127.0.0.1` and `::1`; never a wildcard |
@@ -93,14 +96,15 @@ const mayApprove = access.appRole === "admin"; // the Organization's own rule
 const author = access.person?.subject ?? null; // null: from inside the Environment
 ```
 
-Every answer has the same five fields:
+Every answer has the same five fields (a `service` also names the calling Module in `service`):
 
 | `entry` | `appRole` | `person` | `source` | `reason` | When |
 | --- | --- | --- | --- | --- | --- |
 | `environment` | `admin` | subject and username | `gateway` | `null` | the person has the whole Environment where the App runs |
 | `app` | `admin` or `user` | subject and username | `gateway` | `null` | the person has this App only, with the application role the Organization gave them |
-| `local` | `admin` | `null` | `null` | `not-hosted`, `not-through-gateway`, `local-entry` | from inside the Environment: no gateway in front of the App (a person's own computer), a request to a loopback address (a sibling, a script, an agent), or the Environment browser's local entry |
-| `unknown` | `null` | `null` | `null` | `no-identity` | through the gateway without a valid statement, or a `Host` that is neither the App's hostname nor loopback: no role, show "unavailable" |
+| `service` | `null` | `null` | `gateway` | `null` | another Module's App calling this App's API through the gateway's own socket for that pair (`X-Lazurio-Entry: service`, `X-Lazurio-Service: <slug>`): a service, never a person, and no tool for agents is offered to it. What it may do through the API is this App's to decide |
+| `local` | `admin` | `null` | `null` | `not-hosted`, `not-through-gateway`, `local-entry` | from inside the Environment: no gateway in front of the App (a person's own computer), a request to a loopback address (a sibling, a script, an agent), or the Environment browser's local entry. **Never in production** (`deployment()`): on an Application host both are `unknown` |
+| `unknown` | `null` | `null` | `null` | `no-identity` | through the gateway without a valid statement, a `Host` that is neither the App's hostname nor loopback, or in production anything from inside the server: no role, show "unavailable" |
 
 `source` says who stated the person: `gateway` today, from its own admission
 answer after removing every copy a client sent; an identity signed by Lazurio
@@ -120,10 +124,16 @@ role.
 - **Finer roles are the Module's.** Approvers, technicians and the like live in
   the Module's own data, keyed by `subject`. Lazurio keeps only the two
   application roles, Application Admin and Application User.
-- **Its boundary is the Environment.** A process on the Environment that reaches
-  the App's loopback port could send anything, as it could read the App's data.
-  The statement holds against visitors who have only the App, not against the
-  Environment's operator. Do not forward it to a sibling or another service.
+- **Its boundary in an Environment is the Environment.** A process on the
+  Environment that reaches the App's loopback port could send anything, as it
+  could read the App's data. The statement holds against visitors who have only
+  the App, not against the Environment's operator. Do not forward it to a
+  sibling or another service.
+- **On an Application host it is the socket.** The App listens on the unix
+  socket the runtime names (`serveOptions`), whose directory only the gateway
+  may open, so another account on the server cannot reach it and send a
+  person's statement. In production nothing from inside the server is the
+  App's Admin, and a sibling Module comes as a `service`.
 - **Transport is not the contract.** `GATEWAY_HEADERS` names the headers the
   gateway uses today so that a Module's own tests can build requests; read them
   only through `appAccess`.
@@ -317,14 +327,13 @@ returns each refusal's reason, `data_read_only` in a copy.
 ## Bun.serve
 
 ```ts
-import { listener, onShutdown, withHealth } from "@lazurio/module-kit";
+import { onShutdown, serveOptions, withHealth } from "@lazurio/module-kit";
 
-const { host, port } = listener("app");
 let ready = false;
 
+// A unix socket on an Application host, host and port in an Environment.
 const server = Bun.serve({
-  hostname: host,
-  port,
+  ...serveOptions("app"),
   fetch: withHealth(() => new Response("hello"), "/healthz", () => ready),
 });
 ready = true;
@@ -395,10 +404,12 @@ export default defineConfig({
 ## Python
 
 The `python/` directory holds `lazurio-module-kit`, the same `listener`,
-`health` and `app_access` semantics for a Python Module (`uv` + `pyproject.toml`):
+`endpoint`, `deployment`, `health` and `app_access` semantics for a Python
+Module (`uv` + `pyproject.toml`), including the unix socket, the `service`
+entry and no Admin from inside the server in production:
 
 ```sh
-uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.3.0#subdirectory=python"
+uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.9.0#subdirectory=python"
 ```
 
 ```python
@@ -418,7 +429,8 @@ response = asyncio.run(check())  # HealthResponse(status, body, content_type)
 ```
 
 `health` is framework-neutral: it returns the status, JSON body and content
-type, and your server writes them.
+type, and your server writes them. On an Application host `endpoint("app")`
+names the unix socket to listen on (for example `uvicorn.run(app, uds=...)`).
 
 ## Development
 

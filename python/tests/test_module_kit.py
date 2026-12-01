@@ -9,10 +9,13 @@ from lazurio_module_kit import (
     GATEWAY_HEADERS,
     AppAccess,
     AppPerson,
+    Endpoint,
     HealthResponse,
     Listener,
     ModuleKitError,
     app_access,
+    deployment,
+    endpoint,
     health,
     listener,
     listener_variable_key,
@@ -248,3 +251,49 @@ def test_repeated_host_is_unknown() -> None:
 def test_invalid_username_is_none(username: str) -> None:
     headers = {**_person(), GATEWAY_HEADERS["username"]: username}
     assert app_access(headers, "app", HOSTED).person == AppPerson(ALENA, None)
+
+
+SOCKET = {
+    "LAZURIO_RUNTIME_LISTENER_APP_SOCKET": "/run/lazurio-apps/deals/app.sock",
+    "LAZURIO_RUNTIME_LISTENER_APP_EXTERNAL_ORIGIN": f"https://{HOST}",
+}
+PRODUCTION = {**HOSTED, "LAZURIO_RUNTIME_DEPLOYMENT": "production"}
+
+
+def test_endpoint_is_the_named_socket_else_host_and_port() -> None:
+    assert endpoint("app", SOCKET) == Endpoint(
+        "/run/lazurio-apps/deals/app.sock", None, None, f"https://{HOST}"
+    )
+    assert endpoint("app", HOSTED) == Endpoint(None, "127.0.0.1", 43100, f"https://{HOST}")
+    with pytest.raises(ModuleKitError) as raised:
+        listener("app", SOCKET)
+    assert raised.value.code == "listener-socket"
+    with pytest.raises(ModuleKitError):
+        endpoint("app", {**SOCKET, "LAZURIO_RUNTIME_LISTENER_APP_SOCKET": "relative.sock"})
+
+
+def test_in_production_nothing_inside_the_server_is_the_apps_admin() -> None:
+    assert deployment(PRODUCTION) == "production"
+    assert app_access({"host": "127.0.0.1:43100"}, "app", PRODUCTION) == UNKNOWN
+    assert app_access({"host": HOST, GATEWAY_HEADERS["entry"]: "local"}, "app", PRODUCTION) == UNKNOWN
+    inferred = {**HOSTED, "LAZURIO_RUNTIME_DATA_WRITER": "true"}
+    assert deployment(inferred) == "production"
+    assert app_access({"host": "localhost"}, "app", inferred) == UNKNOWN
+    environment = {**HOSTED, "LAZURIO_RUNTIME_DEPLOYMENT": "environment"}
+    assert app_access({"host": "127.0.0.1:43100"}, "app", environment).entry == "local"
+
+
+def test_a_sibling_through_the_gateway_is_a_service_and_a_forged_one_unknown() -> None:
+    def service(**extra: str) -> AppAccess:
+        headers = {
+            "host": HOST,
+            GATEWAY_HEADERS["entry"]: "service",
+            GATEWAY_HEADERS["service"]: "invoices",
+            **extra,
+        }
+        return app_access(headers, "app", PRODUCTION)
+
+    assert service() == AppAccess("service", None, None, "gateway", None, "invoices")
+    assert service(**{GATEWAY_HEADERS["subject"]: ALENA}) == UNKNOWN
+    assert service(**{GATEWAY_HEADERS["app_role"]: "admin"}) == UNKNOWN
+    assert service(**{GATEWAY_HEADERS["service"]: "Invoices"}) == UNKNOWN
