@@ -800,7 +800,7 @@ export type AppAccess =
       source: "gateway" | "auth";
       reason: null;
       /** Present only in the view preview of a Module version in an
-       * Environment (STAGING or DEV): the person has the whole Environment
+       * Environment (STAGING, through its gateway): the person has the whole Environment
        * and chose, in the frame's label, to see the App as an Application
        * User. A view, never access control: the person still holds the whole
        * Environment, and `dataWriter` decides by that entry. Never in
