@@ -7,6 +7,8 @@ import {
   allowedHosts,
   appAccess,
   astroServerOptions,
+  DATA_REPOSITORY_VARIABLE,
+  dataRepository,
   deployment,
   endpoint,
   GATEWAY_HEADERS,
@@ -1237,5 +1239,99 @@ describe("the view preview of a Module version (lazurio-view)", () => {
         writerFlag,
       ),
     ).toEqual(admin);
+  });
+});
+
+describe("dataRepository", () => {
+  const declared = {
+    remote: "git@github.com:Example/clients-data.git",
+    branch: "v3",
+  };
+  const local = (value: unknown) => ({
+    [DATA_REPOSITORY_VARIABLE]: JSON.stringify(value),
+  });
+  const code = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return error instanceof ModuleKitError ? error.code : String(error);
+    }
+    return "no error";
+  };
+
+  test("without the variable it is the declared repository", () => {
+    expect(dataRepository(declared, {})).toEqual(declared);
+    expect(
+      dataRepository(declared, { [DATA_REPOSITORY_VARIABLE]: "" }),
+    ).toEqual(declared);
+  });
+
+  test("in an Environment the Platform's local copy and its branch replace it", () => {
+    const copy = {
+      remote: "/home/op/.local/state/lazurio/data/clients.git",
+      branch: "env/team-01",
+    };
+    expect(dataRepository(declared, local(copy))).toEqual(copy);
+    expect(
+      dataRepository(declared, {
+        ...local(copy),
+        LAZURIO_RUNTIME_DEPLOYMENT: "environment",
+      }),
+    ).toEqual(copy);
+  });
+
+  test("it is never honoured in production", () => {
+    const copy = local({ remote: "/srv/copy.git", branch: "env/x" });
+    expect(
+      code(() =>
+        dataRepository(declared, {
+          ...copy,
+          LAZURIO_RUNTIME_DATA_WRITER: "true",
+        }),
+      ),
+    ).toBe("data-repository-invalid");
+    expect(
+      code(() =>
+        dataRepository(declared, {
+          ...copy,
+          LAZURIO_RUNTIME_DATA_WRITER: "false",
+        }),
+      ),
+    ).toBe("data-repository-invalid");
+    expect(
+      code(() =>
+        dataRepository(declared, {
+          ...copy,
+          LAZURIO_RUNTIME_DEPLOYMENT: "production",
+        }),
+      ),
+    ).toBe("data-repository-invalid");
+  });
+
+  test("it names only an absolute local path and a plain branch", () => {
+    for (const value of [
+      "not json",
+      "[]",
+      "null",
+      JSON.stringify({ remote: "/srv/copy.git" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "v3", extra: 1 }),
+      JSON.stringify({ remote: "git@github.com:Other/data.git", branch: "v3" }),
+      JSON.stringify({
+        remote: "https://github.com/Other/data.git",
+        branch: "v3",
+      }),
+      JSON.stringify({ remote: "relative/copy.git", branch: "v3" }),
+      JSON.stringify({ remote: "/srv/../etc/copy.git", branch: "v3" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "-x" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "env/../v3" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "env/x.lock" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "env x" }),
+    ])
+      expect(
+        code(() =>
+          dataRepository(declared, { [DATA_REPOSITORY_VARIABLE]: value }),
+        ),
+      ).toBe("data-repository-invalid");
   });
 });
