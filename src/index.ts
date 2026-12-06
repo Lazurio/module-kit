@@ -14,7 +14,8 @@ export type ModuleKitErrorCode =
   | "listener-socket"
   | "listeners-invalid"
   | "environment-missing"
-  | "dev-frame-invalid";
+  | "dev-frame-invalid"
+  | "data-repository-invalid";
 
 export class ModuleKitError extends Error {
   readonly code: ModuleKitErrorCode;
@@ -729,6 +730,83 @@ export function bunDevFramePlugin(
       }));
     },
   };
+}
+
+/** The data repository a Module's App opens: what it hands repository-db as
+ * `expect` (the remote and branch its data checkout must be). */
+export interface DataRepository {
+  remote: string;
+  branch: string;
+}
+
+/** Set by the Platform for STAGING in an Environment whose data branch lives
+ * in a local copy of the data repository (decision 0249, addendum of
+ * 2026-12-06): `{"remote":"<absolute path>","branch":"<branch>"}`. */
+export const DATA_REPOSITORY_VARIABLE = "LAZURIO_RUNTIME_DATA_REPOSITORY";
+
+const DATA_BRANCH =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+
+/**
+ * The data repository the App opens: the one it declares, or, in an
+ * Environment, the local copy the Platform names in
+ * `LAZURIO_RUNTIME_DATA_REPOSITORY`. The variable may name only an absolute
+ * local path and a plain branch, never another remote, and it is refused in
+ * production (`data-repository-invalid`): an Application always opens its
+ * declared repository.
+ */
+export function dataRepository(
+  declared: DataRepository,
+  env: Environment = process.env,
+): DataRepository {
+  const value = env[DATA_REPOSITORY_VARIABLE];
+  if (value === undefined || value === "") return declared;
+  const invalid = (why: string) =>
+    new ModuleKitError(
+      "data-repository-invalid",
+      `${DATA_REPOSITORY_VARIABLE} ${why}`,
+    );
+  // An Application host sets the writer variable whatever else is stated, so
+  // its presence alone refuses the override, as does a stated production.
+  if (
+    env.LAZURIO_RUNTIME_DATA_WRITER !== undefined ||
+    deployment(env) === "production"
+  )
+    throw invalid("is never honoured in production");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw invalid("is not JSON");
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    Object.keys(parsed).sort().join(",") !== "branch,remote"
+  )
+    throw invalid('must be exactly {"remote", "branch"}');
+  const { remote, branch } = parsed as Record<string, unknown>;
+  if (
+    typeof remote !== "string" ||
+    !remote.startsWith("/") ||
+    remote.includes("\0") ||
+    remote.split("/").some((part) => part === "..")
+  )
+    throw invalid("must name an absolute local path as its remote");
+  if (
+    typeof branch !== "string" ||
+    branch.length > 200 ||
+    !DATA_BRANCH.test(branch) ||
+    branch.includes("..") ||
+    // As `git check-ref-format --branch`: no component ends with a dot or
+    // with `.lock`.
+    branch
+      .split("/")
+      .some((part) => part.endsWith(".") || part.endsWith(".lock"))
+  )
+    throw invalid("must name a plain branch");
+  return { remote, branch };
 }
 
 /** Values of required variables; throws `environment-missing` naming every

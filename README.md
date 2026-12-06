@@ -13,7 +13,7 @@ no runtime dependencies, and anything beyond that belongs in the Module itself.
 ## Install
 
 ```sh
-bun add github:Lazurio/module-kit#v0.10.0
+bun add github:Lazurio/module-kit#v0.11.0
 ```
 
 The package ships TypeScript sources (`exports` and `types` point at
@@ -66,12 +66,32 @@ try {
 | `withHealth(handler, path = "/healthz", ready = () => true)` | a `Bun.serve` fetch handler that answers `path` with `health(ready)` and passes everything else on |
 | `onShutdown(fn, { timeoutMs = 10_000 })` | on `SIGTERM`/`SIGINT`, runs `fn` once and exits 0; exits 1 if `fn` throws or does not finish within `timeoutMs`; returns a function that removes the handlers |
 | `requireEnvironment(names, env)` | the values as a record; throws `environment-missing` naming every absent or empty variable |
+| `dataRepository(declared, env)` | the data repository the App opens (what it hands repository-db as `expect`): `declared`, or in an Environment the local copy the Platform names in `LAZURIO_RUNTIME_DATA_REPOSITORY` (`{"remote":"<absolute path>","branch":"<branch>"}`); throws `data-repository-invalid` for another remote, a malformed value or any value in production |
 
 | `appAccess(request, id = "app", env)` | who came to the App for this request and with which application role: always `{ entry, appRole, person, source, reason }`, see [Who came and with which role](#who-came-and-with-which-role) |
 | `isLazurioUsername(value)` | whether a value is a Lazurio username (3–39 lowercase letters and digits, single dashes between them, not UUID-shaped, not a service account) |
 
-`ModuleKitError.code` is one of `listener-missing`, `listeners-invalid` or
-`environment-missing`.
+`ModuleKitError.code` is one of `listener-missing`, `listeners-invalid`,
+`environment-missing` or `data-repository-invalid`.
+
+### The data repository in STAGING
+
+An App with repository-db data passes `dataRepository(declared)` as
+repository-db's `expect`, never its declared remote and branch directly:
+
+```ts
+import { dataRepository } from "@lazurio/module-kit";
+import declared from "../config/data-repository.json";
+
+createSyncHost({ mountRoot, expect: { ...dataRepository(declared), within: moduleRoot } });
+```
+
+STAGING's data branch lives only in its Environment (decision 0249, addendum
+of 2026-12-06): a branch `env/<Environment>` of a local copy of the data
+repository. The Platform names that copy in `LAZURIO_RUNTIME_DATA_REPOSITORY`,
+so the same App opens it there and its declared repository everywhere else.
+The variable is refused in production, so an Application always opens its
+declared repository.
 
 ## Who came and with which role
 
@@ -439,7 +459,7 @@ Module (`uv` + `pyproject.toml`), including the unix socket, the `service`
 entry and no Admin from inside the server in production:
 
 ```sh
-uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.10.0#subdirectory=python"
+uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.11.0#subdirectory=python"
 ```
 
 ```python
