@@ -1125,3 +1125,117 @@ describe("the separation of Apps on an Application host", () => {
     ).toBe("unknown");
   });
 });
+
+describe("the view preview of a Module version (lazurio-view)", () => {
+  const HOST = "deals.vm-01.example.lazurio.io";
+  const ALENA = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const through = (headers: Record<string, string>, host = HOST) =>
+    new Request(`https://${HOST}/api/me`, { headers: { host, ...headers } });
+  const whole = (extra: Record<string, string> = {}) => ({
+    [GATEWAY_HEADERS.subject]: ALENA,
+    [GATEWAY_HEADERS.username]: "alena",
+    [GATEWAY_HEADERS.entry]: "environment",
+    ...extra,
+  });
+  const admin = {
+    entry: "environment",
+    appRole: "admin",
+    person: { subject: ALENA, username: "alena" },
+    source: "gateway",
+    reason: null,
+  } as const;
+
+  test("the whole Environment with lazurio-view=user sees the App as an Application User", () => {
+    expect(
+      appAccess(
+        through(whole({ cookie: "a=1; lazurio-view=user; b=2" })),
+        "app",
+        HOSTED,
+      ),
+    ).toEqual({
+      entry: "app",
+      appRole: "user",
+      person: { subject: ALENA, username: "alena" },
+      source: "gateway",
+      reason: null,
+      preview: "user",
+    });
+  });
+
+  test("without the cookie, or with any other value, nothing changes", () => {
+    for (const cookie of [
+      undefined,
+      "lazurio-view=none",
+      "lazurio-view=admin",
+      "lazurio-view=",
+      "lazurio-view=user; lazurio-view=user",
+      "lazurio-view=user; lazurio-view=none",
+      "x-lazurio-view=user",
+      "lazurio-viewer=user",
+    ])
+      expect(
+        appAccess(
+          through(whole(cookie === undefined ? {} : { cookie })),
+          "app",
+          HOSTED,
+        ),
+      ).toEqual(admin);
+  });
+
+  test("it only narrows: an App-only entry, a local entry and an unknown one stay as they were", () => {
+    const cookie = { cookie: "lazurio-view=user" };
+    expect(
+      appAccess(
+        through({
+          ...whole(cookie),
+          [GATEWAY_HEADERS.entry]: "app",
+          [GATEWAY_HEADERS.appRole]: "admin",
+        }),
+        "app",
+        HOSTED,
+      ),
+    ).toEqual({ ...admin, entry: "app" });
+    expect(
+      appAccess(
+        through({ ...cookie, [GATEWAY_HEADERS.entry]: "local" }),
+        "app",
+        HOSTED,
+      ),
+    ).toMatchObject({ entry: "local", appRole: "admin" });
+    expect(
+      appAccess(through(cookie, "127.0.0.1:43100"), "app", HOSTED),
+    ).toMatchObject({
+      entry: "local",
+      appRole: "admin",
+    });
+    expect(appAccess(through(cookie), "app", APP)).toMatchObject({
+      entry: "local",
+    });
+    expect(
+      appAccess(
+        through({ ...cookie, [GATEWAY_HEADERS.entry]: "environment" }),
+        "app",
+        HOSTED,
+      ),
+    ).toMatchObject({ entry: "unknown", appRole: null });
+  });
+
+  test("in production the cookie means nothing", () => {
+    const production = { ...HOSTED, LAZURIO_RUNTIME_DEPLOYMENT: "production" };
+    expect(
+      appAccess(
+        through(whole({ cookie: "lazurio-view=user" })),
+        "app",
+        production,
+      ),
+    ).toEqual(admin);
+    const writerFlag = { ...HOSTED, LAZURIO_RUNTIME_DATA_WRITER: "true" };
+    expect(
+      appAccess(
+        through(whole({ cookie: "lazurio-view=user" })),
+        "app",
+        writerFlag,
+      ),
+    ).toEqual(admin);
+  });
+});

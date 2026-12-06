@@ -309,3 +309,40 @@ def test_a_sibling_through_the_gateway_is_a_service_and_a_forged_one_unknown() -
     assert service(**{GATEWAY_HEADERS["subject"]: ALENA}) == UNKNOWN
     assert service(**{GATEWAY_HEADERS["app_role"]: "admin"}) == UNKNOWN
     assert service(**{GATEWAY_HEADERS["service"]: "Invoices"}) == UNKNOWN
+
+
+def test_view_preview_sees_the_app_as_an_application_user() -> None:
+    headers = {**_person(), "Cookie": "a=1; lazurio-view=user; b=2"}
+    assert app_access(headers, "app", HOSTED) == AppAccess(
+        "app", "user", AppPerson(ALENA, "alena"), "gateway", None, preview="user"
+    )
+
+
+@pytest.mark.parametrize(
+    "cookie",
+    [
+        "lazurio-view=none",
+        "lazurio-view=admin",
+        "lazurio-view=",
+        "lazurio-view=user; lazurio-view=user",
+        "x-lazurio-view=user",
+        "lazurio-viewer=user",
+    ],
+)
+def test_view_preview_needs_exactly_lazurio_view_user(cookie: str) -> None:
+    assert app_access({**_person(), "cookie": cookie}, "app", HOSTED) == AppAccess(
+        "environment", "admin", AppPerson(ALENA, "alena"), "gateway", None
+    )
+
+
+def test_view_preview_only_narrows_and_never_in_production() -> None:
+    cookie = {"cookie": "lazurio-view=user"}
+    app_only = {**_person(entry="app"), GATEWAY_HEADERS["app_role"]: "admin", **cookie}
+    assert app_access(app_only, "app", HOSTED) == AppAccess(
+        "app", "admin", AppPerson(ALENA, "alena"), "gateway", None
+    )
+    assert app_access({"host": "127.0.0.1:43100", **cookie}, "app", HOSTED) == _local("not-through-gateway")
+    production = {**HOSTED, "LAZURIO_RUNTIME_DEPLOYMENT": "production"}
+    assert app_access({**_person(), **cookie}, "app", production) == AppAccess(
+        "environment", "admin", AppPerson(ALENA, "alena"), "gateway", None
+    )

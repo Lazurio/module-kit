@@ -521,6 +521,8 @@ describe("/mcp transport", () => {
       person: { subject: TEST_SUBJECT, username: "test-person" },
       can_write: true,
       channel: "mcp",
+      preview_supported: true,
+      preview: null,
     });
   });
 
@@ -1131,5 +1133,94 @@ describe("a service and the tools for agents", () => {
     expect(((await called.json()) as { reason: string }).reason).toBe(
       "forbidden",
     );
+  });
+});
+
+describe("the view preview of a Module version (lazurio-view)", () => {
+  // STAGING in an Environment: a gateway in front, no writer flag.
+  const staging = () => {
+    const env = { ...hostedEnvironment() };
+    delete (env as Record<string, string | undefined>)
+      .LAZURIO_RUNTIME_DATA_WRITER;
+    return env;
+  };
+  const preview = { role: "environment", preview: "user" } as const;
+
+  test("dataWriter decides by the real entry: the preview still writes in STAGING", () => {
+    const env = staging();
+    const access = appAccess(
+      gatewayRequest("/api/x", { caller: preview }),
+      "app",
+      env,
+    );
+    expect(access).toMatchObject({
+      entry: "app",
+      appRole: "user",
+      preview: "user",
+    });
+    expect(dataWriter(access, env)).toBe(true);
+    const appOnly = appAccess(
+      gatewayRequest("/api/x", { caller: { role: "user" } }),
+      "app",
+      env,
+    );
+    expect(dataWriter(appOnly, env)).toBe(false);
+    expect(
+      dataWriter(access, { ...env, LAZURIO_RUNTIME_DATA_WRITER: "false" }),
+    ).toBe(false);
+  });
+
+  test("the registry lists what an Application User gets, and get_app_context says the preview is on", async () => {
+    const tools = registry(staging());
+    const names = await mcpToolNames(tools, preview);
+    // The same list as an Application User of a production Application that
+    // writes, not as a person with only the App in STAGING, who reads only.
+    expect(names).toEqual(await mcpToolNames(writer, { role: "user" }));
+    expect(names).not.toContain("prepare_record_approval");
+    expect(await mcpToolNames(tools, { role: "environment" })).toContain(
+      "prepare_record_approval",
+    );
+    const { structured } = await mcpTool(tools, "get_app_context", {}, preview);
+    expect(structured).toMatchObject({
+      entry: "app",
+      app_role: "user",
+      can_write: true,
+      preview_supported: true,
+      preview: "user",
+    });
+    const { structured: plain } = await mcpTool(
+      tools,
+      "get_app_context",
+      {},
+      {
+        role: "environment",
+      },
+    );
+    expect(plain).toMatchObject({
+      entry: "environment",
+      app_role: "admin",
+      preview_supported: true,
+      preview: null,
+    });
+  });
+
+  test("the page path: an admin tool is refused in the preview", async () => {
+    const tools = registry(staging());
+    const refused = await pageTool(
+      tools,
+      "prepare_record_approval",
+      { id: "r1" },
+      preview,
+      TEST_ORIGIN,
+    );
+    expect(refused.status).toBe(403);
+    const allowed = await pageTool(
+      tools,
+      "prepare_record_approval",
+      { id: "r1" },
+      { role: "environment" },
+      TEST_ORIGIN,
+    );
+    expect(allowed.status).toBe(200);
   });
 });
