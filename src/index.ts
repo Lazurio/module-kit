@@ -766,7 +766,12 @@ export function dataRepository(
       "data-repository-invalid",
       `${DATA_REPOSITORY_VARIABLE} ${why}`,
     );
-  if (deployment(env) === "production")
+  // An Application host sets the writer variable whatever else is stated, so
+  // its presence alone refuses the override, as does a stated production.
+  if (
+    env.LAZURIO_RUNTIME_DATA_WRITER !== undefined ||
+    deployment(env) === "production"
+  )
     throw invalid("is never honoured in production");
   let parsed: unknown;
   try {
@@ -794,7 +799,11 @@ export function dataRepository(
     branch.length > 200 ||
     !DATA_BRANCH.test(branch) ||
     branch.includes("..") ||
-    branch.endsWith(".lock")
+    // As `git check-ref-format --branch`: no component ends with a dot or
+    // with `.lock`.
+    branch
+      .split("/")
+      .some((part) => part.endsWith(".") || part.endsWith(".lock"))
   )
     throw invalid("must name a plain branch");
   return { remote, branch };

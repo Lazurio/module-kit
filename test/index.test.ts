@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1306,6 +1307,44 @@ describe("dataRepository", () => {
         }),
       ),
     ).toBe("data-repository-invalid");
+    // The writer variable refuses it even beside a stated Environment.
+    for (const writer of ["true", "false"])
+      expect(
+        code(() =>
+          dataRepository(declared, {
+            ...copy,
+            LAZURIO_RUNTIME_DATA_WRITER: writer,
+            LAZURIO_RUNTIME_DEPLOYMENT: "environment",
+          }),
+        ),
+      ).toBe("data-repository-invalid");
+  });
+
+  test("it accepts a branch exactly where git check-ref-format --branch does", () => {
+    for (const branch of [
+      "v3",
+      "env/team-01",
+      "env/lazurio-bob",
+      "env/a.b",
+      "env/foo.",
+      "env/foo.lock",
+      "env/foo.lock/bar",
+      "env./foo",
+      "env/.foo",
+      "env//foo",
+      "env/foo/",
+      "env/fo..o",
+      "-env",
+      "env/foo bar",
+    ]) {
+      const git = spawnSync("git", ["check-ref-format", "--branch", branch]);
+      const ours =
+        code(() =>
+          dataRepository(declared, local({ remote: "/srv/copy.git", branch })),
+        ) === "no error";
+      // Every branch the helper accepts, git accepts too.
+      if (ours) expect({ branch, git: git.status }).toEqual({ branch, git: 0 });
+    }
   });
 
   test("it names only an absolute local path and a plain branch", () => {
@@ -1327,6 +1366,9 @@ describe("dataRepository", () => {
       JSON.stringify({ remote: "/srv/copy.git", branch: "env/../v3" }),
       JSON.stringify({ remote: "/srv/copy.git", branch: "env/x.lock" }),
       JSON.stringify({ remote: "/srv/copy.git", branch: "env x" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "env/foo." }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "env/foo.lock/bar" }),
+      JSON.stringify({ remote: "/srv/copy.git", branch: "env./foo" }),
     ])
       expect(
         code(() =>
