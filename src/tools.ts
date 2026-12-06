@@ -340,6 +340,9 @@ export function dataWriter(
   const value = env.LAZURIO_RUNTIME_DATA_WRITER;
   if (value !== undefined) return value === "true";
   if (env.LAZURIO_RUNTIME_DEPLOYMENT === "production") return false;
+  // The view preview shows what an Application User may do; who writes is
+  // still decided by the person's real entry, the whole Environment.
+  if (access.entry === "app" && access.preview === "user") return true;
   return access.entry === "local" || access.entry === "environment";
 }
 
@@ -362,7 +365,7 @@ function appContextTool(app: AppInfo): ToolDefinition<Record<string, never>> {
     name: "get_app_context",
     title: "App context",
     description:
-      "Which App this is and how you work with it now: module, version, data generation, production application or a Module version in an Environment, your entry and application role, whether you may change data.",
+      "Which App this is and how you work with it now: module, version, data generation, production application or a Module version in an Environment, your entry and application role, whether you may change data, and whether the view preview of a Module version is on.",
     input: EMPTY_INPUT,
     inputSchema: {
       type: "object",
@@ -384,6 +387,13 @@ function appContextTool(app: AppInfo): ToolDefinition<Record<string, never>> {
         person: context.access.person,
         can_write: context.canWrite,
         channel: context.channel,
+        // The frame's label asks this before it offers the view as an
+        // Application User: this kit reads the `lazurio-view` cookie.
+        preview_supported: true,
+        preview:
+          context.access.entry === "app" && context.access.preview === "user"
+            ? "user"
+            : null,
       },
     }),
   };

@@ -13,7 +13,7 @@ no runtime dependencies, and anything beyond that belongs in the Module itself.
 ## Install
 
 ```sh
-bun add github:Lazurio/module-kit#v0.9.0
+bun add github:Lazurio/module-kit#v0.10.0
 ```
 
 The package ships TypeScript sources (`exports` and `types` point at
@@ -96,7 +96,7 @@ const mayApprove = access.appRole === "admin"; // the Organization's own rule
 const author = access.person?.subject ?? null; // null: from inside the Environment
 ```
 
-Every answer has the same five fields (a `service` also names the calling Module in `service`):
+Every answer has the same five fields (a `service` also names the calling Module in `service`, and the view preview below adds `preview`):
 
 | `entry` | `appRole` | `person` | `source` | `reason` | When |
 | --- | --- | --- | --- | --- | --- |
@@ -105,6 +105,32 @@ Every answer has the same five fields (a `service` also names the calling Module
 | `service` | `null` | `null` | `gateway` | `null` | another Module's App calling this App's API through the gateway's own socket for that pair (`X-Lazurio-Entry: service`, `X-Lazurio-Service: <slug>`): a service, never a person, and no tool for agents is offered to it. What it may do through the API is this App's to decide |
 | `local` | `admin` | `null` | `null` | `not-hosted`, `not-through-gateway`, `local-entry` | from inside the Environment: no gateway in front of the App (a person's own computer), a request to a loopback address (a sibling, a script, an agent), or the Environment browser's local entry. **Never in production** (`deployment()`): on an Application host both are `unknown` |
 | `unknown` | `null` | `null` | `null` | `no-identity` | through the gateway without a valid statement, a `Host` that is neither the App's hostname nor loopback, or in production anything from inside the server or without the App's external origin: no role, show "unavailable" |
+
+**The view preview of a Module version** (STAGING or DEV in an Environment).
+Whoever has the whole Environment may choose, in the frame's label that
+Lazurio's overlay draws, to see the App as an Application User. The overlay
+sets the cookie `lazurio-view=user` (`VIEW_PREVIEW_COOKIE`) on the App's own
+origin, and `appAccess` then answers `entry: "app"`, `appRole: "user"`, the
+same person, and `preview: "user"`. It is a view, never access control: the
+person still has the whole Environment, its source and its data.
+
+- **It only narrows.** Only `environment` becomes a preview. `app`, `local`,
+  `service` and `unknown` stay as they are, and any other value, a repeated
+  cookie or none means no preview.
+- **Never in production.** On an Application host (`deployment()` is
+  `production`) the cookie means nothing.
+- **Who writes stays the person's.** `dataWriter` decides a preview by the real
+  entry, the whole Environment, so the App shows what an Application User may do
+  in a production Application that writes, not the read-only mode of a person
+  who has only the App in STAGING.
+- **The label asks first.** `get_app_context` answers `preview_supported: true`
+  and `preview: "user"` or `null`. The overlay asks it on the App's origin before
+  it offers the view as an Application User, and turns the view off again when
+  the App does not confirm it. An App on an older module-kit is not offered the
+  view. The view "without access" needs nothing from the App: the overlay draws
+  the gateway's own card over the page.
+- **Test it** with `gatewayRequest(path, { caller: { role: "environment",
+  preview: "user" } })` from `@lazurio/module-kit/tools/testing`.
 
 `source` says who stated the person: `gateway` today, from its own admission
 answer after removing every copy a client sent; an identity signed by Lazurio
@@ -153,7 +179,8 @@ Python: `app_access(headers, "app")` takes the request headers as a mapping
 `AppAccess(entry, app_role, person, source, reason)` with
 `AppPerson(subject, username)` or `None`, by the same rules; `app_role` takes
 the same values, `"admin"` for the Application Admin and `"user"` for the
-Application User.
+Application User. The view preview is `AppAccess(..., preview="user")` by the same rule
+(`VIEW_PREVIEW_COOKIE`).
 
 ## Tools for agents
 
@@ -409,7 +436,7 @@ Module (`uv` + `pyproject.toml`), including the unix socket, the `service`
 entry and no Admin from inside the server in production:
 
 ```sh
-uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.9.0#subdirectory=python"
+uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.10.0#subdirectory=python"
 ```
 
 ```python

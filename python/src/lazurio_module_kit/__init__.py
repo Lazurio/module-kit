@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 __all__ = [
     "GATEWAY_HEADERS",
+    "VIEW_PREVIEW_COOKIE",
     "AppAccess",
     "AppPerson",
     "Endpoint",
@@ -208,6 +209,23 @@ GATEWAY_HEADERS: Mapping[str, str] = MappingProxyType(
 transport, not a contract: only ``app_access`` reads it. Exported for a
 Module's own tests."""
 
+VIEW_PREVIEW_COOKIE = "lazurio-view"
+"""The cookie that holds the view preview of a Module version in an
+Environment (``user``); the same as ``VIEW_PREVIEW_COOKIE`` of the TypeScript
+package. Exported for a Module's own tests."""
+
+
+def _view_preview(headers: Mapping[str, str]) -> Literal["user"] | None:
+    """``user`` only when the Cookie header names ``lazurio-view=user`` exactly
+    once; anything else asks for no preview."""
+    cookie = _header(headers, "cookie")
+    if not isinstance(cookie, str):
+        return None
+    prefix = f"{VIEW_PREVIEW_COOKIE}="
+    values = [pair.strip()[len(prefix) :] for pair in cookie.split(";") if pair.strip().startswith(prefix)]
+    return "user" if values == ["user"] else None
+
+
 _SUBJECT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 Entry = Literal["environment", "app", "service", "local", "unknown"]
@@ -253,6 +271,11 @@ class AppAccess:
     """The calling Module's slug when ``entry`` is ``service``: another
     Module's App calling this App's API through the gateway's own socket for
     that pair, never a person."""
+    preview: Literal["user"] | None = None
+    """``user`` only in the view preview of a Module version in an
+    Environment: the person has the whole Environment and chose, in the
+    frame's label, to see the App as an Application User. A view, never access
+    control; never in production."""
 
 
 def is_lazurio_username(value: object) -> bool:
@@ -347,6 +370,9 @@ def app_access(
         subject, username if isinstance(username, str) and is_lazurio_username(username) else None
     )
     if entry == "environment":
+        # The view preview only narrows, and never in production.
+        if not production and _view_preview(headers) == "user":
+            return AppAccess("app", "user", person, "gateway", None, preview="user")
         return AppAccess("environment", "admin", person, "gateway", None)
     if entry == "app":
         if role == "admin":

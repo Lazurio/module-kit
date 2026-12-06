@@ -3,7 +3,7 @@
  * gateway states them, MCP calls and page calls. For tests only; the gateway
  * removes every client copy of these headers in production.
  */
-import { GATEWAY_HEADERS } from "./index.ts";
+import { GATEWAY_HEADERS, VIEW_PREVIEW_COOKIE } from "./index.ts";
 import type { ToolRegistry } from "./tools.ts";
 
 /** The external origin the helpers use unless told otherwise. */
@@ -45,7 +45,12 @@ export function localEnvironment(listener = "app"): Record<string, string> {
  * whole Environment, or nobody (`none`, as an older gateway would). */
 export type GatewayCaller =
   | { readonly role: "user" | "admin"; readonly subject?: string }
-  | { readonly role: "environment"; readonly subject?: string }
+  | {
+      readonly role: "environment";
+      readonly subject?: string;
+      /** The view preview the frame's label set (`lazurio-view=user`). */
+      readonly preview?: "user";
+    }
   | { readonly role: "none" };
 
 export const TEST_SUBJECT = "2659b76d-0000-4000-8000-000000000001";
@@ -75,9 +80,16 @@ export function gatewayRequest(
   if (caller.role !== "none") {
     headers[GATEWAY_HEADERS.subject] = caller.subject ?? TEST_SUBJECT;
     headers[GATEWAY_HEADERS.username] = "test-person";
-    if (caller.role === "environment")
+    if (caller.role === "environment") {
       headers[GATEWAY_HEADERS.entry] = "environment";
-    else {
+      if (caller.preview !== undefined)
+        headers.cookie = [
+          headers.cookie,
+          `${VIEW_PREVIEW_COOKIE}=${caller.preview}`,
+        ]
+          .filter(Boolean)
+          .join("; ");
+    } else {
       headers[GATEWAY_HEADERS.entry] = "app";
       headers[GATEWAY_HEADERS.appRole] = caller.role;
     }

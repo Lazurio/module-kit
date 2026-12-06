@@ -772,6 +772,11 @@ export type AppPerson = Readonly<{
  *   Environment browser's local entry): an Application Admin without a name.
  * - `unknown`: a request that came through the gateway without identity
  *   (a gateway without this capability): no application role at all.
+ * - the view preview (`preview: "user"` on an `app` answer): in a Module
+ *   version in an Environment, a person with the whole Environment chose in
+ *   the frame's label to see the App as an Application User
+ *   (`VIEW_PREVIEW_COOKIE`). It only narrows, it is a view and never access
+ *   control, and it never happens in production.
  *
  * `appRole` carries the application role of decision 0234 as a stable value:
  * `"admin"` is the Application Admin and `"user"` the Application User. What
@@ -794,6 +799,13 @@ export type AppAccess =
       person: AppPerson;
       source: "gateway" | "auth";
       reason: null;
+      /** Present only in the view preview of a Module version in an
+       * Environment (STAGING or DEV): the person has the whole Environment
+       * and chose, in the frame's label, to see the App as an Application
+       * User. A view, never access control: the person still holds the whole
+       * Environment, and `dataWriter` decides by that entry. Never in
+       * production. */
+      preview?: "user";
     }>
   | Readonly<{
       /** Another Module's App calling this App's API through the gateway's
@@ -829,6 +841,26 @@ export type RequestHeaders = Readonly<{ get(name: string): string | null }>;
 /** How the Environment's gateway carries its statement to the App. Internal
  * transport, not a contract: only `appAccess` reads it, and it may change
  * without changing `appAccess`. Exported for a Module's own tests. */
+/** The cookie that holds the view preview of a Module version in an
+ * Environment: `user` to see the App as an Application User. The overlay
+ * sets it on the App's own origin from the frame's label; the gateway passes
+ * every cookie but its own session to the App. Exported for a Module's own
+ * tests. */
+export const VIEW_PREVIEW_COOKIE = "lazurio-view";
+
+/** The view preview a request asks for: `user` only when the Cookie header
+ * names `lazurio-view=user` exactly once; anything else asks for none. */
+function viewPreview(headers: RequestHeaders): "user" | null {
+  const cookie = headers.get("cookie");
+  if (cookie === null) return null;
+  const values = cookie
+    .split(";")
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.startsWith(`${VIEW_PREVIEW_COOKIE}=`))
+    .map((pair) => pair.slice(VIEW_PREVIEW_COOKIE.length + 1));
+  return values.length === 1 && values[0] === "user" ? "user" : null;
+}
+
 export const GATEWAY_HEADERS = Object.freeze({
   subject: "x-auth-request-user",
   username: "x-auth-request-preferred-username",
@@ -965,7 +997,19 @@ export function appAccess(
     subject,
     username: isLazurioUsername(username) ? username : null,
   };
-  if (entry === "environment")
+  if (entry === "environment") {
+    // The view preview only narrows: whoever has the whole Environment may
+    // see the App as an Application User. Never in production, where the
+    // cookie means nothing.
+    if (!production && viewPreview(headers) === "user")
+      return {
+        entry: "app",
+        appRole: "user",
+        person,
+        source: "gateway",
+        reason: null,
+        preview: "user",
+      };
     return {
       entry: "environment",
       appRole: "admin",
@@ -973,6 +1017,7 @@ export function appAccess(
       source: "gateway",
       reason: null,
     };
+  }
   if (entry === "app") {
     const appRole = headers.get(GATEWAY_HEADERS.appRole);
     if (appRole === "admin" || appRole === "user")
