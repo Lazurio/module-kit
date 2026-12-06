@@ -106,7 +106,7 @@ Every answer has the same five fields (a `service` also names the calling Module
 | `local` | `admin` | `null` | `null` | `not-hosted`, `not-through-gateway`, `local-entry` | from inside the Environment: no gateway in front of the App (a person's own computer), a request to a loopback address (a sibling, a script, an agent), or the Environment browser's local entry. **Never in production** (`deployment()`): on an Application host both are `unknown` |
 | `unknown` | `null` | `null` | `null` | `no-identity` | through the gateway without a valid statement, a `Host` that is neither the App's hostname nor loopback, or in production anything from inside the server or without the App's external origin: no role, show "unavailable" |
 
-**The view preview of a Module version** (STAGING or DEV in an Environment).
+**The view preview of a Module version** (STAGING in an Environment).
 Whoever has the whole Environment may choose, in the frame's label that
 Lazurio's overlay draws, to see the App as an Application User. The overlay
 sets the cookie `lazurio-view=user` (`VIEW_PREVIEW_COOKIE`) on the App's own
@@ -114,6 +114,9 @@ origin, and `appAccess` then answers `entry: "app"`, `appRole: "user"`, the
 same person, and `preview: "user"`. It is a view, never access control: the
 person still has the whole Environment, its source and its data.
 
+- **STAGING only.** It needs the person the Environment's gateway states. DEV
+  runs on loopback as the `local` entry, which names no person, so a DEV run
+  never becomes a preview; the label does not offer it there.
 - **It only narrows.** Only `environment` becomes a preview. `app`, `local`,
   `service` and `unknown` stay as they are, and any other value, a repeated
   cookie or none means no preview.
