@@ -22,6 +22,10 @@
       "types": "./src/tools-testing.ts",
       "default": "./src/tools-testing.ts"
     },
+    "./dolt": {
+      "types": "./src/dolt.ts",
+      "default": "./src/dolt.ts"
+    },
     "./webmcp": {
       "types": "./src/webmcp.ts",
       "default": "./src/webmcp.ts"
@@ -41,6 +45,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.5.12",
     "@types/bun": "1.4.2",
+    "mysql2": "3.24.6",
     "typescript": "5.9.3"
   }
 }
