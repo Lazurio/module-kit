@@ -9,6 +9,8 @@ import {
   appAccess,
   astroServerOptions,
   DATA_REPOSITORY_VARIABLE,
+  database,
+  databaseVariableKeys,
   dataRepository,
   deployment,
   endpoint,
@@ -1375,5 +1377,84 @@ describe("dataRepository", () => {
           dataRepository(declared, { [DATA_REPOSITORY_VARIABLE]: value }),
         ),
       ).toBe("data-repository-invalid");
+  });
+});
+
+describe("database", () => {
+  const db = {
+    LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_HOST: "10.0.0.2",
+    LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_PORT: "8440",
+    LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_USER: "a_apps01_deals",
+    LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_PASSWORD: "lzdb-secret-value",
+    LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_DATABASE: "deals",
+  };
+  const failure = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return error instanceof ModuleKitError
+        ? { code: error.code, message: error.message }
+        : { code: String(error), message: "" };
+    }
+    return { code: "no error", message: "" };
+  };
+
+  test("names the variables Machines hands an Application", () => {
+    expect(databaseVariableKeys("app-db").database).toBe(
+      "LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_APP_DB_DATABASE",
+    );
+  });
+
+  test("reads the one service's connection, or the one named", () => {
+    const expected = {
+      host: "10.0.0.2",
+      port: 8440,
+      user: "a_apps01_deals",
+      password: "lzdb-secret-value",
+      database: "deals",
+    };
+    expect(database(undefined, db)).toEqual(expected);
+    expect(database("db", db)).toEqual(expected);
+  });
+
+  test("fails closed without a connection, naming the variable", () => {
+    expect(failure(() => database(undefined, {})).code).toBe(
+      "environment-missing",
+    );
+    const without: Record<string, string> = { ...db };
+    delete without.LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_PASSWORD;
+    const missing = failure(() => database(undefined, without));
+    expect(missing.code).toBe("environment-missing");
+    expect(missing.message).toContain(
+      "LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_PASSWORD",
+    );
+  });
+
+  test("asks for the service when there are several", () => {
+    const two = {
+      ...db,
+      LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_OTHER_DATABASE: "other",
+    };
+    expect(failure(() => database(undefined, two)).code).toBe(
+      "database-invalid",
+    );
+    expect(database("db", two).database).toBe("deals");
+  });
+
+  test("refuses a bad port, database name or service, never showing the password", () => {
+    for (const [key, value] of [
+      ["LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_PORT", "0"],
+      ["LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_PORT", "70000"],
+      ["LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_PORT", "84 40"],
+      ["LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_DATABASE", "Deals"],
+      ["LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_DB_DATABASE", "my-deals"],
+    ] as const) {
+      const result = failure(() =>
+        database(undefined, { ...db, [key]: value }),
+      );
+      expect(result.code).toBe("database-invalid");
+      expect(result.message).not.toContain("lzdb-secret-value");
+    }
+    expect(failure(() => database("Db!", db)).code).toBe("database-invalid");
   });
 });
