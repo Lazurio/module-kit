@@ -15,7 +15,8 @@ export type ModuleKitErrorCode =
   | "listeners-invalid"
   | "environment-missing"
   | "dev-frame-invalid"
-  | "data-repository-invalid";
+  | "data-repository-invalid"
+  | "database-invalid";
 
 export class ModuleKitError extends Error {
   readonly code: ModuleKitErrorCode;
@@ -807,6 +808,112 @@ export function dataRepository(
   )
     throw invalid("must name a plain branch");
   return { remote, branch };
+}
+
+/** The connection to an `app/v4` App's database (LazurioPlatform
+ * `docs/module-databases.md`, version 2): its production database on the
+ * Application host, or its synthetic database in STAGING and DEV. Values,
+ * never a URL: the password is a secret and never goes into a message. */
+export interface DatabaseConnection {
+  /** The database service's id, as the variables name it. */
+  service: string;
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+}
+
+/** The variables of one database service's connection, as Machines hands
+ * them to an Application (`LAZURIO_SERVICE_<ID>_*` secrets, given to the
+ * App as `LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_<ID>_*`): `<ID>` is the
+ * service's id in capitals, `-` as `_`. */
+export function databaseVariableKeys(service: string): {
+  host: string;
+  port: string;
+  user: string;
+  password: string;
+  database: string;
+} {
+  const label = service.toUpperCase().replaceAll("-", "_");
+  const prefix = `${DATABASE_VARIABLE_PREFIX}${label}_`;
+  return {
+    host: `${prefix}HOST`,
+    port: `${prefix}PORT`,
+    user: `${prefix}USER`,
+    password: `${prefix}PASSWORD`,
+    database: `${prefix}DATABASE`,
+  };
+}
+
+const DATABASE_VARIABLE_PREFIX = "LAZURIO_RUNTIME_SECRET_LAZURIO_SERVICE_";
+const DATABASE_SERVICE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const DATABASE_NAME = /^[a-z][a-z0-9_]{0,31}$/;
+
+/**
+ * The App's database connection, read fail-closed at start. With `service`,
+ * that service's five variables; without it, the one service whose
+ * `…_DATABASE` variable is set, and `database-invalid` when there are
+ * several. A missing or empty variable throws `environment-missing` naming
+ * it; a port that is no TCP port, a database name the service would not
+ * create or a service id that is no slug throws `database-invalid`. No
+ * message ever holds the password.
+ */
+export function database(
+  service?: string,
+  env: Environment = process.env,
+): DatabaseConnection {
+  const invalid = (detail: string) =>
+    new ModuleKitError("database-invalid", `The App's database ${detail}`);
+  let id = service;
+  if (id === undefined) {
+    const found = Object.keys(env)
+      .filter(
+        (key) =>
+          key.startsWith(DATABASE_VARIABLE_PREFIX) &&
+          key.endsWith("_DATABASE") &&
+          env[key],
+      )
+      .map((key) =>
+        key
+          .slice(DATABASE_VARIABLE_PREFIX.length, -"_DATABASE".length)
+          .toLowerCase()
+          .replaceAll("_", "-"),
+      );
+    if (found.length === 0)
+      throw new ModuleKitError(
+        "environment-missing",
+        `Required environment not set: ${DATABASE_VARIABLE_PREFIX}<ID>_DATABASE`,
+      );
+    if (found.length > 1)
+      throw invalid(
+        `is ambiguous: name the service, one of ${found.sort().join(", ")}`,
+      );
+    id = found[0] as string;
+  }
+  if (!DATABASE_SERVICE.test(id) || id.length > 63)
+    throw invalid("service must be a slug");
+  const keys = databaseVariableKeys(id);
+  // requireEnvironment has checked that each one is set and not empty.
+  const [host, portText, user, password, name] = Object.values(
+    requireEnvironment(
+      [keys.host, keys.port, keys.user, keys.password, keys.database],
+      env,
+    ),
+  ) as [string, string, string, string, string];
+  const port = /^[0-9]{1,5}$/.test(portText) ? Number(portText) : Number.NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw invalid(`port in ${keys.port} must be a TCP port`);
+  if (!DATABASE_NAME.test(name))
+    throw invalid(`name in ${keys.database} is not a database name`);
+  return {
+    service: id,
+    host,
+    port,
+    user,
+    password,
+    database: name,
+  };
 }
 
 /** Values of required variables; throws `environment-missing` naming every
