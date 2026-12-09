@@ -22,6 +22,10 @@
       "types": "./src/tools-testing.ts",
       "default": "./src/tools-testing.ts"
     },
+    "./dolt": {
+      "types": "./src/dolt.ts",
+      "default": "./src/dolt.ts"
+    },
     "./webmcp": {
       "types": "./src/webmcp.ts",
       "default": "./src/webmcp.ts"

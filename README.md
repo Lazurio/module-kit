@@ -375,6 +375,25 @@ Admin see on `/mcp` and on the page (`pageToolNames`), and
 `writeRefusals(registry, tool, input)` calls a writing tool on both paths and
 returns each refusal's reason, `data_read_only` in a copy.
 
+## Dolt for an `app/v4` data port
+
+`@lazurio/module-kit/dolt` holds what every `app/v4` Module's data port
+(`app/v4/src/data/store.ts`) does the same way over Dolt
+([Module database contract](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/module-databases.md)
+§5 and §7; the Module Standard's "Effects and publication"). The port itself,
+its tables and queries, stays the Module's. It has no dependency: it takes any
+connection with `query(sql, params)`, such as a `mysql2/promise` connection
+opened with `database()`.
+
+| Export | What it gives |
+| --- | --- |
+| `doltDraftBranch({ subject })`, `doltDraftBranch({ environment })` | `draft/<subject>` in production, `draft/<Environment>` in the synthetic database |
+| `doltBranchDatabase(database, branch)` | `<database>/<branch>`, the database name of a pool held on one branch; throws `invalid_branch` for a name that could leave it |
+| `doltAttribution(identity, target)` | the `--author` and trailers of a change: a person is the author with `Lazurio-Subject` and `Lazurio-Channel`; a service adds `Lazurio-Service`, a release `Lazurio-Release`; an Environment without a person only in the `synthetic` target, otherwise `identity_unavailable` |
+| `doltCommit(connection, identity, target, summary)`, `doltCommitCall(…)` | the `DOLT_COMMIT` of a save on the connection's branch, values as parameters, a one-line summary |
+| `doltPublish(connection, draft, identity, target, summary)` | the publication: `DOLT_MERGE --no-ff` of the draft into `main` with the publisher; a conflict is `record_changed` and `main` stays |
+| `newRevision()` | a new random revision for a record, unique per write |
+
 ## Bun.serve
 
 ```ts
