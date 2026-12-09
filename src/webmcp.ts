@@ -172,8 +172,14 @@ export async function registerAgentTools(
   const doFetch = options.fetch ?? fetch;
   let controllers: Array<{ abort(): void }> = [];
   let registered: string[] = [];
+  // Every refresh and unregister takes the next generation; a refresh whose
+  // server answer arrives after a later one started registers nothing, so
+  // two refreshes at once never register a name twice (a browser refuses
+  // the second registration of a name).
+  let generation = 0;
 
   const unregister = () => {
+    generation++;
     for (const controller of controllers) controller.abort();
     controllers = [];
     registered = [];
@@ -195,6 +201,7 @@ export async function registerAgentTools(
 
   const refresh = async (): Promise<readonly string[]> => {
     unregister();
+    const mine = generation;
     if (context === null) return registered;
     let tools: readonly ToolDescriptor[] = [];
     try {
@@ -208,6 +215,9 @@ export async function registerAgentTools(
     } catch {
       tools = [];
     }
+    // A later refresh or an unregister came meanwhile: it owns the page's
+    // tools now.
+    if (mine !== generation) return registered;
     const serverNames = new Set(tools.map((tool) => tool.name));
     for (const tool of tools)
       register({

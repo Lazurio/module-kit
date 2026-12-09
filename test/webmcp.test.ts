@@ -185,6 +185,56 @@ describe("registerAgentTools", () => {
     expect(agentTools.registered).toEqual([]);
   });
 
+  test("two refreshes at once register each name once, as a browser requires", async () => {
+    const names: string[] = [];
+    const active = new Set<string>();
+    const context: ModelContextLike = {
+      registerTool(tool, options) {
+        // As a browser: a second registration of an active name is refused.
+        if (active.has(tool.name)) throw new Error(`duplicate ${tool.name}`);
+        active.add(tool.name);
+        names.push(tool.name);
+        options?.signal?.addEventListener("abort", () =>
+          active.delete(tool.name),
+        );
+      },
+    };
+    const registry = makeRegistry(true);
+    const slow = (async (input: string | URL | Request, init?: RequestInit) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return pageFetch(registry, { role: "user" })(input, init);
+    }) as typeof fetch;
+    const agentTools = await registerAgentTools({
+      modelContext: context,
+      fetch: slow,
+    });
+    await Promise.all([agentTools.refresh(), agentTools.refresh()]);
+    expect([...active].sort()).toEqual([
+      "find_records",
+      "get_app_context",
+      "save_record_draft",
+    ]);
+    expect([...agentTools.registered].sort()).toEqual([...active].sort());
+  });
+
+  test("an unregister during a refresh leaves nothing registered", async () => {
+    const { tools, context } = fakeContext();
+    const registry = makeRegistry(true);
+    const slow = (async (input: string | URL | Request, init?: RequestInit) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return pageFetch(registry, { role: "user" })(input, init);
+    }) as typeof fetch;
+    const agentTools = await registerAgentTools({
+      modelContext: context,
+      fetch: slow,
+    });
+    const pending = agentTools.refresh();
+    agentTools.unregister();
+    await pending;
+    expect(tools.size).toBe(0);
+    expect(agentTools.registered).toEqual([]);
+  });
+
   test("without the WebMCP API nothing happens and nothing throws", async () => {
     const agentTools = await registerAgentTools({
       modelContext: null,
