@@ -1,6 +1,6 @@
 {
   "name": "@lazurio/module-kit",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Lazurio Module Standard runtime helpers: listener, health, shutdown, app access, tools for agents",
   "license": "MIT",
   "type": "module",
