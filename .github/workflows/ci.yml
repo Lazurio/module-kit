@@ -18,6 +18,12 @@ jobs:
           bun-version: 1.4.2
       - run: bun install --frozen-lockfile
       - run: bun run check
+      - name: Dolt 2.6.2 for the dolt helpers' integration test (digest checked)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/dolt.tar.gz" https://github.com/dolthub/dolt/releases/download/v2.6.2/dolt-linux-amd64.tar.gz
+          echo "e27a7957b8626946a5022fe0ad6ce4bfb3c8f51544c7f1372b0e6db14c1549cf  $RUNNER_TEMP/dolt.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/dolt.tar.gz" -C "$RUNNER_TEMP"
+          echo "DOLT_BIN=$RUNNER_TEMP/dolt-linux-amd64/bin/dolt" >> "$GITHUB_ENV"
       - run: bun test
 
   python:

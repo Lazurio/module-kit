@@ -394,6 +394,8 @@ opened with `database()`.
 | `doltPublish(connection, draft, identity, target, summary)` | the publication: `DOLT_MERGE --no-ff` of the draft into `main` with the publisher; a conflict is `record_changed` and `main` stays |
 | `newRevision()` | a new random revision for a record, unique per write |
 
+`test/dolt.integration.test.ts` runs these against a `dolt sql-server` of the pinned Dolt 2.6.2 when `DOLT_BIN` names it, as CI does after checking the release's digest.
+
 ## Bun.serve
 
 ```ts
