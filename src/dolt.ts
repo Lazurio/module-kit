@@ -38,7 +38,7 @@ export type DoltTarget = "production" | "synthetic";
 
 /** The one method this file needs of a connection. */
 export interface DoltQueryable {
-  query(sql: string, params?: readonly unknown[]): Promise<unknown>;
+  query(sql: string, params?: unknown[]): Promise<unknown>;
 }
 
 export type DoltErrorCode =
@@ -193,7 +193,7 @@ export function doltCommitCall(
   identity: DoltIdentity,
   target: DoltTarget,
   summary: string,
-): Readonly<{ sql: string; params: readonly string[] }> {
+): Readonly<{ sql: string; params: string[] }> {
   const { author, trailers } = doltAttribution(identity, target);
   const message = [summaryLine(summary), "", ...trailers].join("\n").trimEnd();
   return author === null
