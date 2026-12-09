@@ -13,7 +13,7 @@ no runtime dependencies, and anything beyond that belongs in the Module itself.
 ## Install
 
 ```sh
-bun add github:Lazurio/module-kit#v0.12.0
+bun add github:Lazurio/module-kit#v0.12.1
 ```
 
 The package ships TypeScript sources (`exports` and `types` point at
@@ -481,7 +481,7 @@ Module (`uv` + `pyproject.toml`), including the unix socket, the `service`
 entry and no Admin from inside the server in production:
 
 ```sh
-uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.12.0#subdirectory=python"
+uv add "lazurio-module-kit @ git+https://github.com/Lazurio/module-kit@v0.12.1#subdirectory=python"
 ```
 
 ```python
