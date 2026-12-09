@@ -1407,7 +1407,6 @@ describe("database", () => {
 
   test("reads the one service's connection, or the one named", () => {
     const expected = {
-      service: "db",
       host: "10.0.0.2",
       port: 8440,
       user: "a_apps01_deals",

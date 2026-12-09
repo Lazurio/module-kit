@@ -811,12 +811,11 @@ export function dataRepository(
 }
 
 /** The connection to an `app/v4` App's database (LazurioPlatform
- * `docs/module-databases.md`, version 2): its production database on the
- * Application host, or its synthetic database in STAGING and DEV. Values,
- * never a URL: the password is a secret and never goes into a message. */
+ * `docs/module-databases.md`, section 2): its production database on the
+ * Application host, or its synthetic database in STAGING and DEV. Exactly the
+ * `mysql2` connection options, so the App passes it as it is; values, never a
+ * URL, and the password never goes into a message. */
 export interface DatabaseConnection {
-  /** The database service's id, as the variables name it. */
-  service: string;
   host: string;
   port: number;
   user: string;
@@ -907,7 +906,6 @@ export function database(
   if (!DATABASE_NAME.test(name))
     throw invalid(`name in ${keys.database} is not a database name`);
   return {
-    service: id,
     host,
     port,
     user,
