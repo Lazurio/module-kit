@@ -4,7 +4,7 @@
   "description": "Lazurio Module Standard runtime helpers: listener, health, shutdown, app access, tools for agents",
   "license": "MIT",
   "type": "module",
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.5.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Lazurio/module-kit.git"
@@ -44,7 +44,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.12",
-    "@types/bun": "1.4.2",
+    "@types/bun": "1.5.0",
     "mysql2": "3.24.6",
     "typescript": "5.9.3"
   }
